@@ -14,6 +14,19 @@ A PyTorch LSTM classifies the cryptocurrency market regime (**bullish / bearish 
 
 FastAPI · PyTorch · MLflow · Feast (SQLite + Redis) · Docker / GHCR · Ansible · GitHub Actions · CML (GPU) · Prometheus + Grafana · k6
 
+## Local development
+
+Requires [uv](https://docs.astral.sh/uv/) (`brew install uv`). uv installs Python 3.12 automatically if needed.
+
+```bash
+uv sync                    # create .venv and install dependencies
+uv run pytest              # run tests
+uv run ruff check          # lint
+uv run ruff format         # format
+```
+
+In VS Code, install the recommended extensions when prompted and select `.venv` as the Python interpreter.
+
 ## Contributing
 
 This repo follows Gitflow. Every change starts as an issue and lands through a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
