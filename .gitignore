@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Test coverage
+.coverage
+coverage.xml
+htmlcov/
+
+# Environment files and secrets (never commit these)
+.env
+.env.*
+!.env.example
+
+# MLflow and model artifacts (tracked in the MLflow registry, not Git)
+mlruns/
+mlartifacts/
+*.pt
+*.pth
+
+# Feast local state
+feast/data/
+feast/registry.db
+
+# Ansible
+*.retry
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
