@@ -1,0 +1,29 @@
+name: Bug
+description: Something isn't working as intended
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+  - type: dropdown
+    id: env
+    attributes:
+      label: Where
+      options:
+        - Local
+        - CI
+        - Staging
+        - Production
