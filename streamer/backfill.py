@@ -6,33 +6,10 @@ Usage:
 
 import argparse
 from pathlib import Path
-from typing import Any
 
-import pandas as pd
-
-from streamer.coingecko import fetch_market_chart, read_api_key
+from streamer.coingecko import fetch_market_chart, market_chart_to_frame, read_api_key
 
 DEFAULT_OUTPUT_DIR = Path("data/raw")
-
-
-def to_hourly_frame(payload: dict[str, Any]) -> pd.DataFrame:
-    """Combine CoinGecko price and volume series into one table.
-
-    Returns columns timestamp (UTC), price, volume, sorted by time with no
-    duplicate timestamps.
-    """
-    prices = pd.DataFrame(payload["prices"], columns=["timestamp", "price"])
-    volumes = pd.DataFrame(payload["total_volumes"], columns=["timestamp", "volume"])
-    if prices.empty:
-        raise ValueError("CoinGecko returned no price data")
-
-    frame = prices.merge(volumes, on="timestamp", how="inner")
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
-    return (
-        frame.drop_duplicates(subset="timestamp", keep="last")
-        .sort_values("timestamp")
-        .reset_index(drop=True)
-    )
 
 
 def output_path(output_dir: Path, coin: str, days: int) -> Path:
@@ -47,7 +24,7 @@ def main(argv: list[str] | None = None) -> Path:
     args = parser.parse_args(argv)
 
     payload = fetch_market_chart(args.coin, args.days, read_api_key())
-    frame = to_hourly_frame(payload)
+    frame = market_chart_to_frame(payload)
 
     path = output_path(args.output_dir, args.coin, args.days)
     path.parent.mkdir(parents=True, exist_ok=True)

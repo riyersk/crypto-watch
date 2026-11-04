@@ -28,3 +28,12 @@ class FakeHttp:
     def get(self, url: str, **kwargs: Any) -> FakeResponse:
         self.calls.append((url, kwargs))
         return self.response
+
+
+def market_chart_payload(points: list[tuple[int, float, float]]) -> dict[str, Any]:
+    """Build a CoinGecko market chart response from (timestamp_ms, price, volume) points."""
+    return {
+        "prices": [[t, price] for t, price, _ in points],
+        "market_caps": [[t, 0.0] for t, _, _ in points],
+        "total_volumes": [[t, volume] for t, _, volume in points],
+    }

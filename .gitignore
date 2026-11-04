@@ -37,3 +37,6 @@ feast/registry.db
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+
+# Local 5-minute archive (the server keeps its own copy outside the repo)
+data/archive/

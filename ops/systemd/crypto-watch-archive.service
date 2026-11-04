@@ -1,0 +1,13 @@
+[Unit]
+Description=crypto-watch: archive the last day of 5-minute CoinGecko data
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/opt/crypto-watch
+# Contains COINGECKO_API_KEY=...; readable only by ubuntu (chmod 600).
+EnvironmentFile=/etc/crypto-watch/archive.env
+ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-dev python -m streamer.archive \
+    --coin bitcoin --archive-dir /var/lib/crypto-watch/archive

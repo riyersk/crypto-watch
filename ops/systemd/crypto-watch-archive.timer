@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the crypto-watch 5-minute archive every 12 hours
+
+[Timer]
+# Each run covers the last 24 hours, so running every 12 hours overlaps by
+# 12 hours: one missed or late run still leaves no gap (~60 API calls/month).
+OnCalendar=*-*-* 00,12:15:00 UTC
+RandomizedDelaySec=5min
+# Run at boot if a scheduled run was missed while the instance was stopped.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
