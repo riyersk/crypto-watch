@@ -6,12 +6,16 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.162.0",
+    "pandas>=3.1.1",
     "prometheus-client>=0.26.0",
+    "pyarrow>=26.0.1",
+    "requests>=2.34.2",
     "uvicorn[standard]>=0.54.0",
 ]
 
 [dependency-groups]
 dev = [
+    "dvc>=3.67.1",
     "httpx2>=2.16.0",
     "pytest>=8.3",
     "ruff>=0.8",
