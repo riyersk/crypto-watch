@@ -25,6 +25,7 @@ uv sync                    # create .venv and install dependencies
 uv run pytest              # run tests
 uv run ruff check          # lint
 uv run ruff format         # format
+uv run uvicorn app.main:app --reload   # run the API at http://127.0.0.1:8000 (docs at /docs)
 ```
 
 In VS Code, install the recommended extensions when prompted and select `.venv` as the Python interpreter.
