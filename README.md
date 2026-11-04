@@ -1,5 +1,7 @@
 # crypto-watch
 
+[![ci-code](https://github.com/siyer5_ncstate/crypto-watch/actions/workflows/ci-code.yml/badge.svg?branch=develop)](https://github.com/siyer5_ncstate/crypto-watch/actions/workflows/ci-code.yml)
+
 Resilient ML model serving with dual-stream CI/CD.
 
 A PyTorch LSTM classifies the cryptocurrency market regime (**bullish / bearish / flat**) from a live CoinGecko price stream. Code and model are released on independent, fully automated pipelines. Each passes its own gates in staging before reaching production, where new models are hot-swapped into the running service without a redeploy. A chaos and resilience suite gates every code release.
