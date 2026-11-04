@@ -20,9 +20,7 @@ def read_api_key() -> str:
     """Read the Demo API key from the environment."""
     key = os.environ.get(API_KEY_ENV)
     if not key:
-        raise RuntimeError(
-            f"{API_KEY_ENV} is not set. Copy .env.example to .env and add your key."
-        )
+        raise RuntimeError(f"{API_KEY_ENV} is not set. Copy .env.example to .env and add your key.")
     return key
 
 
