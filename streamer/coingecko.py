@@ -3,6 +3,7 @@
 import os
 from typing import Any, Protocol
 
+import pandas as pd
 import requests
 
 API_BASE = "https://api.coingecko.com/api/v3"
@@ -40,3 +41,23 @@ def fetch_market_chart(
     )
     response.raise_for_status()
     return response.json()
+
+
+def market_chart_to_frame(payload: dict[str, Any]) -> pd.DataFrame:
+    """Combine a market chart's price and volume series into one table.
+
+    Returns columns timestamp (UTC), price, volume, sorted by time with no
+    duplicate timestamps. Works for any granularity (5-minute, hourly, daily).
+    """
+    prices = pd.DataFrame(payload["prices"], columns=["timestamp", "price"])
+    volumes = pd.DataFrame(payload["total_volumes"], columns=["timestamp", "volume"])
+    if prices.empty:
+        raise ValueError("CoinGecko returned no price data")
+
+    frame = prices.merge(volumes, on="timestamp", how="inner")
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
+    return (
+        frame.drop_duplicates(subset="timestamp", keep="last")
+        .sort_values("timestamp")
+        .reset_index(drop=True)
+    )
