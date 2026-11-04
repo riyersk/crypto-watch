@@ -38,6 +38,8 @@ Historical prices come from the free CoinGecko Demo API. Put your key in `.env` 
 uv run --env-file .env python -m streamer.backfill   # 90 days of hourly bitcoin data → data/raw/
 ```
 
+A separate job archives 5-minute data every 12 hours on the ops instance, since CoinGecko only serves 5-minute granularity for the most recent day. See [docs/ops/archive.md](docs/ops/archive.md).
+
 Data files are versioned with [DVC](https://dvc.org/), not Git: Git tracks the small `*.dvc` pointer files, and `dvc pull` fetches the data once a DVC remote is configured.
 
 ## Contributing
