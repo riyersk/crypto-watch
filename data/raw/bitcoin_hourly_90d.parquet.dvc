@@ -1,0 +1,5 @@
+outs:
+- md5: c2ad7b33c786b9c70b7c4be58d27b880
+  size: 61589
+  hash: md5
+  path: bitcoin_hourly_90d.parquet

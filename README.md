@@ -30,6 +30,16 @@ uv run uvicorn app.main:app --reload   # run the API at http://127.0.0.1:8000 (d
 
 In VS Code, install the recommended extensions when prompted and select `.venv` as the Python interpreter.
 
+## Data
+
+Historical prices come from the free CoinGecko Demo API. Put your key in `.env` (copy `.env.example`), then:
+
+```bash
+uv run --env-file .env python -m streamer.backfill   # 90 days of hourly bitcoin data → data/raw/
+```
+
+Data files are versioned with [DVC](https://dvc.org/), not Git: Git tracks the small `*.dvc` pointer files, and `dvc pull` fetches the data once a DVC remote is configured.
+
 ## Contributing
 
 This repo follows Gitflow. Every change starts as an issue and lands through a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
