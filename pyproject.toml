@@ -40,6 +40,6 @@ select = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["app/tests"]
+testpaths = ["app/tests", "streamer/tests"]
 pythonpath = ["."]
 addopts = "-ra"
