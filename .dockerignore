@@ -1,0 +1,23 @@
+# Only the serving code goes into the image; everything else stays out.
+.git
+.github
+.venv
+.vscode
+.dvc
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+**/tests
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+artifacts
+data
+docs
+ops
+scripts
+model/regression
+streamer
+*.md
