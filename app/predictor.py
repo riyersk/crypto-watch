@@ -50,14 +50,20 @@ class Predictor:
     def input_shape(self) -> tuple[int, int]:
         return self.seq_len, len(self.feature_columns)
 
-    def predict_proba(self, window: np.ndarray) -> dict[str, float]:
-        """Regime probabilities for one window of raw (unscaled) features, oldest row first."""
-        if window.shape != self.input_shape:
+    def predict_proba_batch(self, windows: np.ndarray) -> np.ndarray:
+        """Probabilities (n, n_regimes) for raw windows shaped (n, seq_len, n_features)."""
+        if windows.ndim != 3 or windows.shape[1:] != self.input_shape:
             raise ValueError(
                 f"Expected {self.seq_len} rows of {len(self.feature_columns)} features "
-                f"({', '.join(self.feature_columns)}), got shape {window.shape}"
+                f"({', '.join(self.feature_columns)}), got shape {windows.shape[1:]}"
             )
-        x = self.scaler.transform(window[np.newaxis].astype(np.float32))
+        x = self.scaler.transform(windows.astype(np.float32))
         with torch.no_grad():
-            probabilities = torch.softmax(self.model(torch.from_numpy(x)), dim=1)[0]
+            return torch.softmax(self.model(torch.from_numpy(x)), dim=1).numpy()
+
+    def predict_proba(self, window: np.ndarray) -> dict[str, float]:
+        """Regime probabilities for one window of raw (unscaled) features, oldest row first."""
+        if window.ndim != 2:
+            raise ValueError(f"Expected a 2-D window {self.input_shape}, got shape {window.shape}")
+        probabilities = self.predict_proba_batch(window[np.newaxis])[0]
         return dict(zip(REGIMES, probabilities.tolist(), strict=True))
