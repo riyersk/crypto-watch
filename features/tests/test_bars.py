@@ -46,7 +46,8 @@ def test_short_gaps_are_filled_and_long_gaps_are_not():
     rows = [("2026-01-01T00:30", 100.0)]
     # Nothing for the next several hours, then data resumes.
     rows.append(("2026-01-01T06:30", 106.0))
-    bars = to_hourly_bars(raw(rows))
+    # as_of 07:00 so the bar holding the 06:30 observation has closed.
+    bars = to_hourly_bars(raw(rows), as_of=pd.Timestamp("2026-01-01T07:00", tz="UTC"))
 
     filled = bars.price.iloc[1 : 1 + MAX_FILLED_BARS]
     assert list(filled) == [100.0] * MAX_FILLED_BARS
