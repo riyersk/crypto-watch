@@ -10,7 +10,7 @@ import pandas as pd
 
 def pct_return(close: pd.Series, periods: int) -> pd.Series:
     """Fractional change over ``periods`` bars (0.01 = +1%)."""
-    return close / close.shift(periods) - 1
+    return close.pct_change(periods=periods, fill_method=None)
 
 
 def rolling_volatility(close: pd.Series, window: int) -> pd.Series:
