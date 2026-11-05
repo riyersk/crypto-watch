@@ -52,6 +52,18 @@ uv run python -m model.train     # train, compare with baselines, save to artifa
 
 `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
 
+## Docker
+
+The image contains only the serving code and its locked dependencies (CPU-only PyTorch on Linux) and runs as a non-root user. The model isn't baked in: mount it (or, later, download it from MLflow) at `MODEL_PATH`, default `/models/model.pt`.
+
+```bash
+docker build -t crypto-watch .
+docker run --rm -p 8000:8000 -v "$PWD/artifacts/model.pt:/models/model.pt:ro" crypto-watch
+python3 scripts/smoke_test.py http://127.0.0.1:8000 --expect-model   # in another terminal
+```
+
+CI builds the image on every PR and smoke-tests it with the regression reference model mounted.
+
 ## Model regression gate
 
 `model/regression/` holds a frozen 90-day data snapshot, a reference model trained on it, and its expected results. On every PR, the `model-regression` CI job runs that model through the current feature and serving code and fails if:
