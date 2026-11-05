@@ -46,5 +46,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - name: Pytest
-        run: uv run pytest
+      - name: Pytest with coverage (fails under 80%)
+        run: uv run pytest --cov --cov-report=term
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          echo "## Coverage" >> "$GITHUB_STEP_SUMMARY"
+          uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

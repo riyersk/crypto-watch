@@ -20,6 +20,7 @@ dev = [
     "dvc>=3.67.1",
     "httpx2>=2.16.0",
     "pytest>=8.3",
+    "pytest-cov>=7.1.0",
     "ruff>=0.8",
 ]
 
@@ -56,3 +57,16 @@ select = [
 testpaths = ["app/tests", "streamer/tests", "features/tests", "model/tests"]
 pythonpath = ["."]
 addopts = "-ra"
+
+[tool.coverage.run]
+source = ["app", "features", "model", "streamer"]
+omit = ["*/tests/*"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+exclude_also = ['if __name__ == "__main__":']
+
+[tool.coverage.html]
+directory = "htmlcov"
