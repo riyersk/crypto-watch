@@ -51,6 +51,24 @@ uv run python -m model.train     # train, compare with baselines, save to artifa
 
 `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
 
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Status, app version, and the loaded model's content hash (`null` if none) |
+| `POST /predict` | Regime and class probabilities for one window of hourly features |
+| `GET /metrics` | Prometheus metrics |
+
+The service loads the model from `$MODEL_PATH` (default `artifacts/model.pt`, created by `model.train`). Without a model it still starts, and `/predict` returns 503.
+
+`/predict` takes the last `seq_len` hourly feature rows (24 by default), oldest first, each with the raw values of `return_1h, return_6h, volatility_24h, rsi_14, macd, macd_signal, volume_zscore`:
+
+```json
+{"features": [[0.001, 0.004, 0.006, 55.2, 0.0012, 0.0009, 0.4], "... 24 rows ..."]}
+```
+
+Interactive docs are at `/docs` when the server is running.
+
 ## Contributing
 
 This repo follows Gitflow. Every change starts as an issue and lands through a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
