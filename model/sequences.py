@@ -51,8 +51,10 @@ def time_split(
     period.
     """
     n = len(times)
-    train_end = int(n * train_frac)
-    val_end = int(n * (train_frac + val_frac))
+    # round, not int, so floating-point error in the fractions can't move a
+    # boundary down by one sample.
+    train_end = round(n * train_frac)
+    val_end = round(n * (train_frac + val_frac))
     train = np.arange(0, train_end)
     val = np.arange(train_end, val_end)
     test = np.arange(val_end, n)
