@@ -23,6 +23,7 @@ Requires [uv](https://docs.astral.sh/uv/) (`brew install uv`). uv installs Pytho
 ```bash
 uv sync                    # create .venv and install dependencies
 uv run pytest              # run tests
+uv run pytest --cov        # run tests with coverage (CI requires 80%)
 uv run ruff check          # lint
 uv run ruff format         # format
 uv run uvicorn app.main:app --reload   # run the API at http://127.0.0.1:8000 (docs at /docs)
