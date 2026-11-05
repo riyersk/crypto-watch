@@ -40,17 +40,35 @@ def test_no_temporary_files_are_left_behind(tmp_path):
     assert list(tmp_path.glob("*.tmp")) == []
 
 
-def test_main_fetches_one_day_and_writes_under_coin_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv(API_KEY_ENV, "test-key")
-    calls = []
-
+def fake_fetcher(calls: list):
     def fake_fetch(coin, days, api_key):
         calls.append((coin, days, api_key))
         return market_chart_payload([(T0, 100.0, 10.0), (T0 + FIVE_MIN_MS, 101.0, 11.0)])
 
-    monkeypatch.setattr(archive, "fetch_market_chart", fake_fetch)
+    return fake_fetch
+
+
+def test_main_archives_every_granularity_under_its_own_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv(API_KEY_ENV, "test-key")
+    calls = []
+    monkeypatch.setattr(archive, "fetch_market_chart", fake_fetcher(calls))
 
     paths = archive.main(["--coin", "bitcoin", "--archive-dir", str(tmp_path)])
 
-    assert calls == [("bitcoin", 1, "test-key")]
-    assert paths == [tmp_path / "bitcoin" / "2026-01-01.parquet"]
+    # 1 day of history returns 5-minute points; 2 days returns hourly points.
+    assert sorted(calls) == [("bitcoin", 1, "test-key"), ("bitcoin", 2, "test-key")]
+    assert paths == {
+        "5min": [tmp_path / "5min" / "bitcoin" / "2026-01-01.parquet"],
+        "1h": [tmp_path / "1h" / "bitcoin" / "2026-01-01.parquet"],
+    }
+
+
+def test_main_can_archive_a_single_granularity(tmp_path, monkeypatch):
+    monkeypatch.setenv(API_KEY_ENV, "test-key")
+    calls = []
+    monkeypatch.setattr(archive, "fetch_market_chart", fake_fetcher(calls))
+
+    paths = archive.main(["--archive-dir", str(tmp_path), "--granularity", "1h"])
+
+    assert calls == [("bitcoin", 2, "test-key")]
+    assert list(paths) == ["1h"]
