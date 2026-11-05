@@ -47,10 +47,26 @@ jobs:
         run: uv sync --locked
 
       - name: Pytest with coverage (fails under 80%)
-        run: uv run pytest --cov --cov-report=term
+        run: uv run pytest -m "not regression" --cov --cov-report=term
 
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: |
           echo "## Coverage" >> "$GITHUB_STEP_SUMMARY"
           uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+  model-regression:
+    name: model-regression
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Reference model score and train/serve parity
+        run: uv run pytest -m regression -v

@@ -23,6 +23,8 @@ mlruns/
 mlartifacts/
 *.pt
 *.pth
+# ...except the small frozen reference model used by the CI regression gate
+!model/regression/reference.pt
 
 # Feast local state
 feast/data/
