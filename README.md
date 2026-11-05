@@ -52,6 +52,24 @@ uv run python -m model.train     # train, compare with baselines, save to artifa
 
 `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
 
+## Model regression gate
+
+`model/regression/` holds a frozen 90-day data snapshot, a reference model trained on it, and its expected results. On every PR, the `model-regression` CI job runs that model through the current feature and serving code and fails if:
+
+- test-period macro-F1 drops more than 0.01 below the recorded value, or
+- recomputed feature windows or served probabilities differ from the saved ones (train/serve parity).
+
+```bash
+uv run python -m model.regression check   # score the reference with the current code
+uv run pytest -m regression               # run the gate tests
+```
+
+If a change to the features or model is intentional, rebuild the reference in the same PR so the new baseline is reviewed with it:
+
+```bash
+uv run python -m model.regression build
+```
+
 ## API
 
 | Endpoint | Purpose |
