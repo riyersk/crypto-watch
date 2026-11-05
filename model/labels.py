@@ -31,6 +31,14 @@ def forward_return(close: pd.Series, horizon_bars: int) -> pd.Series:
     return close.shift(-horizon_bars) / close - 1
 
 
+def regime_from_return(returns: pd.Series, threshold: float) -> pd.Series:
+    """Map returns to regime ids using the same thresholds as the labels."""
+    regimes = pd.Series(FLAT, index=returns.index, dtype="int64")
+    regimes[returns > threshold] = BULLISH
+    regimes[returns < -threshold] = BEARISH
+    return regimes
+
+
 def make_labels(close: pd.Series, config: LabelConfig | None = None) -> pd.Series:
     """Label each bar bearish (0), flat (1) or bullish (2).
 
@@ -39,10 +47,7 @@ def make_labels(close: pd.Series, config: LabelConfig | None = None) -> pd.Serie
     """
     config = config or LabelConfig()
     future = forward_return(close, config.horizon_bars).dropna()
-    labels = pd.Series(FLAT, index=future.index, name="regime", dtype="int64")
-    labels[future > config.threshold] = BULLISH
-    labels[future < -config.threshold] = BEARISH
-    return labels
+    return regime_from_return(future, config.threshold).rename("regime")
 
 
 def class_balance(labels: pd.Series) -> pd.DataFrame:

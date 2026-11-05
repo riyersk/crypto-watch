@@ -10,6 +10,8 @@ dependencies = [
     "prometheus-client>=0.26.0",
     "pyarrow>=26.0.1",
     "requests>=2.34.2",
+    "scikit-learn>=1.9.1",
+    "torch>=2.15.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -23,6 +25,17 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+# Linux (CI runner, servers) gets CPU-only PyTorch wheels; the default Linux
+# wheels bundle CUDA and are several GB. macOS uses the regular PyPI build.
+# GPU training will add its own CUDA source when it's set up.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.ruff]
 line-length = 100

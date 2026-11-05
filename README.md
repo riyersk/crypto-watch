@@ -42,6 +42,15 @@ A separate job archives 5-minute data every 12 hours on the ops instance, since 
 
 Data files are versioned with [DVC](https://dvc.org/), not Git: Git tracks the small `*.dvc` pointer files, and `dvc pull` fetches the data once a DVC remote is configured.
 
+## Training (CPU)
+
+```bash
+uv run python -m model.dataset   # dataset size and class balance
+uv run python -m model.train     # train, compare with baselines, save to artifacts/
+```
+
+`model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
+
 ## Contributing
 
 This repo follows Gitflow. Every change starts as an issue and lands through a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).

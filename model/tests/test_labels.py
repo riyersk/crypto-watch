@@ -11,6 +11,7 @@ from model.labels import (
     class_balance,
     forward_return,
     make_labels,
+    regime_from_return,
 )
 
 
@@ -90,3 +91,11 @@ def test_class_balance_counts_every_regime():
     assert list(balance.index) == list(REGIMES)
     assert balance["count"].tolist() == [0, 1, 3]
     assert balance["share"].sum() == pytest.approx(1.0)
+
+
+def test_regime_from_return_uses_strict_thresholds():
+    returns = pd.Series([0.5, 0.25, 0.0, -0.25, -0.5])
+
+    regimes = regime_from_return(returns, threshold=0.25)
+
+    assert regimes.tolist() == [BULLISH, FLAT, FLAT, FLAT, BEARISH]
