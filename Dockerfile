@@ -1,10 +1,13 @@
 # syntax=docker/dockerfile:1
 
+# uv version used to install dependencies; matches the version that wrote uv.lock.
+ARG UV_VERSION=0.12
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
+
 # ---- Build stage: install locked dependencies into a virtualenv with uv ----
 FROM python:3.12-slim AS builder
 
-ARG UV_VERSION=0.12
-COPY --from=ghcr.io/astral-sh/uv:${UV_VERSION} /uv /bin/uv
+COPY --from=uv /uv /bin/uv
 
 # Compile bytecode for faster startup; use the image's Python, never download one.
 ENV UV_COMPILE_BYTECODE=1 \
