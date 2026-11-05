@@ -40,3 +40,6 @@ feast/registry.db
 
 # Local 5-minute archive (the server keeps its own copy outside the repo)
 data/archive/
+
+# Trained models and metrics (tracked in MLflow later, not Git)
+artifacts/
