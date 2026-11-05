@@ -64,6 +64,9 @@ def test_non_finite_values_are_rejected(model_artifact):
     )
 
     assert response.status_code == 422
+    errors = response.json()["detail"]
+    assert errors[0]["type"] == "finite_number"
+    assert "input" not in errors[0]  # rejected values aren't echoed back
 
 
 def test_predict_without_a_model_returns_503(tmp_path):

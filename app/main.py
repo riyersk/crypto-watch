@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.metrics import HttpMetrics, instrument
@@ -32,12 +34,23 @@ def load_predictor(path: Path) -> Predictor | None:
     return predictor
 
 
+async def validation_error_response(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 with each error's type, location and message, without echoing the input.
+
+    FastAPI's default handler includes the rejected value, which can't be
+    serialized when it's NaN or Infinity, turning a 422 into a 500.
+    """
+    detail = [{"type": e["type"], "loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 def create_app(model_path: Path | None = None) -> FastAPI:
     """Build the FastAPI application.
 
     A factory keeps tests isolated: each test gets a fresh app and state.
     """
     application = FastAPI(title="crypto-watch", version=__version__)
+    application.add_exception_handler(RequestValidationError, validation_error_response)
 
     path = model_path or Path(os.environ.get(MODEL_PATH_ENV, DEFAULT_MODEL_PATH))
     predictor = load_predictor(path)
