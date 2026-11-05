@@ -46,8 +46,6 @@ def test_feature_windows_match_the_saved_reference():
 def test_served_probabilities_match_the_saved_reference():
     saved = np.load(REFERENCE_DIR / PARITY_FILE)
 
-    probabilities = Predictor.load(REFERENCE_DIR / MODEL_FILE).predict_proba_batch(
-        saved["windows"]
-    )
+    probabilities = Predictor.load(REFERENCE_DIR / MODEL_FILE).predict_proba_batch(saved["windows"])
 
     np.testing.assert_allclose(probabilities, saved["probabilities"], atol=1e-5)
