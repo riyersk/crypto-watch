@@ -21,7 +21,7 @@ wait until runner online     model.train --device cuda             failed or was
 - The launcher's permissions only allow starting **g4dn.xlarge** instances from Amazon images tagged `Purpose=gpu-training`, and terminating instances with that tag.
 - The GPU instance's role can only read `raw/` in the bucket. It reaches MLflow over the VPC with the `pipeline` account.
 
-**CUDA PyTorch** is installed only in the training job: it syncs the locked environment, then reinstalls the same PyTorch version from the CUDA wheel index (`TORCH_CUDA_INDEX`, default `cu128`). Everywhere else (CI, the image, your Mac) uses the CPU build. Training moves the model back to CPU before saving, so the artifact loads anywhere.
+**CUDA PyTorch** is installed only in the training job: it syncs the locked environment, then reinstalls the same PyTorch version as a CUDA build. Each PyTorch release is built for only a few CUDA versions, so the job tries uv's pick for the instance's NVIDIA driver (`--torch-backend auto`) first, then recent CUDA builds from newest to oldest, and logs which one it installed. To force one, set the repository variable `TORCH_CUDA_INDEX` (for example `https://download.pytorch.org/whl/cu130`). Everywhere else (CI, the image, your Mac) uses the CPU build. Training moves the model back to CPU before saving, so the artifact loads anywhere.
 
 **Spot instances** would cost roughly a third, but the account's spot quota for G instances is 0. Request "All G and VT Spot Instance Requests" = 4 in Service Quotas to enable them later.
 
