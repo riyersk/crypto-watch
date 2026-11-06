@@ -11,6 +11,7 @@ Connection settings come from MLflow's own environment variables:
 MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD.
 """
 
+import json
 import os
 import subprocess
 from dataclasses import asdict, dataclass
@@ -32,9 +33,16 @@ MODEL_ARTIFACT_DIR = "model"  # the run's model.pt is logged under this folder
 @dataclass(frozen=True)
 class TrackingResult:
     run_id: str
+    experiment_id: str
     gate_passed: bool
     gate_detail: str
     model_version: str | None  # registered version, if the gate passed and registering is on
+
+    def save(self, output_dir: Path) -> Path:
+        """Write the result next to the model, for reports and later pipeline steps."""
+        path = output_dir / "mlflow.json"
+        path.write_text(json.dumps(asdict(self), indent=2))
+        return path
 
 
 def evaluation_gate(metrics: dict[str, Any], margin: float = 0.0) -> tuple[bool, str]:
@@ -108,7 +116,10 @@ def log_training_run(
     register: bool = True,
     margin: float = 0.0,
 ) -> TrackingResult:
-    """Log a finished training run (saved in ``output_dir``) and register it if it passes."""
+    """Log a finished training run (saved in ``output_dir``) and register it if it passes.
+
+    The result is also written to ``output_dir/mlflow.json``.
+    """
     if tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_experiment(EXPERIMENT)
@@ -140,4 +151,6 @@ def log_training_run(
             tags = {"evaluation": evaluation, "git_commit": commit}
             version = register_version(MlflowClient(), run, tags)
 
-    return TrackingResult(run.info.run_id, passed, detail, version)
+    tracked = TrackingResult(run.info.run_id, run.info.experiment_id, passed, detail, version)
+    tracked.save(output_dir)
+    return tracked

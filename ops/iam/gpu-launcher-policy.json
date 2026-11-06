@@ -1,0 +1,76 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadDeepLearningAmiId",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:us-east-1::parameter/aws/service/deeplearning/*"
+    },
+    {
+      "Sid": "LaunchOnlyTaggedGpuInstances",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:us-east-1:457663127228:instance/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:InstanceType": "g4dn.xlarge",
+          "aws:RequestTag/Purpose": "gpu-training"
+        }
+      }
+    },
+    {
+      "Sid": "LaunchOnlyTaggedVolumes",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:us-east-1:457663127228:volume/*",
+      "Condition": {"StringEquals": {"aws:RequestTag/Purpose": "gpu-training"}}
+    },
+    {
+      "Sid": "LaunchOnlyAmazonImages",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:us-east-1::image/*",
+      "Condition": {"StringEquals": {"ec2:Owner": "amazon"}}
+    },
+    {
+      "Sid": "LaunchIntoTheVpc",
+      "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": [
+        "arn:aws:ec2:us-east-1:457663127228:subnet/*",
+        "arn:aws:ec2:us-east-1:457663127228:network-interface/*",
+        "arn:aws:ec2:us-east-1:457663127228:security-group/*"
+      ]
+    },
+    {
+      "Sid": "TagOnlyAtLaunch",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": [
+        "arn:aws:ec2:us-east-1:457663127228:instance/*",
+        "arn:aws:ec2:us-east-1:457663127228:volume/*"
+      ],
+      "Condition": {"StringEquals": {"ec2:CreateAction": "RunInstances"}}
+    },
+    {
+      "Sid": "TerminateOnlyGpuTrainingInstances",
+      "Effect": "Allow",
+      "Action": "ec2:TerminateInstances",
+      "Resource": "arn:aws:ec2:us-east-1:457663127228:instance/*",
+      "Condition": {"StringEquals": {"aws:ResourceTag/Purpose": "gpu-training"}}
+    },
+    {
+      "Sid": "DescribeInstances",
+      "Effect": "Allow",
+      "Action": "ec2:DescribeInstances",
+      "Resource": "*"
+    },
+    {
+      "Sid": "PassOnlyTheGpuRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::457663127228:role/crypto-watch-gpu"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ MLflow records every training run (parameters, metrics, the model file) and keep
 
 | Piece | Where |
 |---|---|
-| Server | `crypto-watch-mlflow.service`, `127.0.0.1:5000` on the ops instance |
+| Server | `crypto-watch-mlflow.service`, port 5000 on the ops instance (reachable only as the security group allows) |
 | Runs and registry (metadata) | SQLite, `/var/lib/crypto-watch/mlflow/mlflow.db` |
 | Users and permissions | SQLite, `/var/lib/crypto-watch/mlflow/auth.db` (passwords hashed) |
 | Model files and other artifacts | `s3://crypto-watch-457663127228/mlflow/`, written and read through the server |
@@ -121,13 +121,12 @@ All commands run on the ops instance (`ssh crypto-ops`) after this code is on `d
 
 ## Access from other machines
 
-Nothing outside the instance can reach the server today: it listens on localhost and the security group has no rule for it. When the GPU runner (#40) and the staging and production servers (Week 3) need it:
+The server listens on all interfaces, and the ops security group decides who can connect:
 
-1. Change `--host 127.0.0.1` to `--host 0.0.0.0` in the service, and add the client hosts to `--allowed-hosts` (MLflow rejects requests whose `Host` header it doesn't recognize).
-2. Allow TCP 5000 in the ops security group **only from the GPU runner, staging and production security groups**, never from `0.0.0.0/0`.
-3. Give the servers the `reader` account and the GPU runner the `pipeline` account, through their environment, never baked into an image.
+- **GPU runner** (#40): TCP 5000 from the `crypto-watch-gpu` security group, set up in [gpu.md](gpu.md). It uses the `pipeline` account.
+- **Staging and production** (Week 3): add TCP 5000 from their security groups and give them the `reader` account, through their environment, never baked into an image.
 
-The login protects requests; traffic inside the VPC is plain HTTP, so keep the server off the public internet.
+Never allow 5000 from `0.0.0.0/0`. MLflow accepts requests addressed to localhost and private IPs by default (its `Host` header check), so `http://<ops private IP>:5000` works inside the VPC without extra settings. Traffic inside the VPC is plain HTTP, so keep the server off the public internet.
 
 ## Restoring from a backup
 
