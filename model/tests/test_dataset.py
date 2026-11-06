@@ -70,3 +70,58 @@ def test_main_reports_class_balance(tmp_path, capsys):
     assert list(balance.index) == list(REGIMES)
     assert balance["share"].sum() == pytest.approx(1.0)
     assert "labeled rows" in capsys.readouterr().out
+
+
+def write_hourly_raw(root, bars: pd.DataFrame, received_at: str) -> None:
+    from streamer.raw import RawSeries, write_raw
+
+    rows = pd.DataFrame(
+        {
+            "timestamp": bars.index,
+            "price": bars.price.to_numpy(),
+            "volume": bars.volume.to_numpy(),
+            "received_at": pd.Timestamp(received_at),
+        }
+    )
+    write_raw(rows, root, RawSeries("coingecko", "1h", "bitcoin"))
+
+
+def test_load_raw_bars_reads_hourly_data_from_the_archive(tmp_path):
+    bars = make_bars(50)
+    write_hourly_raw(tmp_path, bars, "2026-02-01T00:00Z")
+
+    loaded = dataset.load_raw_bars(tmp_path)
+
+    assert list(loaded.index) == list(bars.index)
+    assert loaded.price.tolist() == pytest.approx(bars.price.tolist())
+
+
+def test_load_raw_bars_as_of_ignores_later_revisions(tmp_path):
+    bars = make_bars(50)
+    write_hourly_raw(tmp_path, bars, "2026-02-01T00:00Z")
+    revised = bars.assign(price=bars.price * 2)
+    write_hourly_raw(tmp_path, revised, "2026-03-01T00:00Z")
+
+    before = dataset.load_raw_bars(tmp_path, as_of=pd.Timestamp("2026-02-15T00:00Z"))
+    latest = dataset.load_raw_bars(tmp_path)
+
+    assert before.price.tolist() == pytest.approx(bars.price.tolist())
+    assert latest.price.tolist() == pytest.approx(revised.price.tolist())
+
+
+def test_load_raw_bars_explains_an_empty_archive(tmp_path):
+    with pytest.raises(ValueError, match="Sync the raw archive"):
+        dataset.load_raw_bars(tmp_path)
+
+
+def test_main_reads_the_raw_archive_by_default(tmp_path, capsys):
+    write_hourly_raw(tmp_path, make_bars(), "2026-02-01T00:00Z")
+
+    balance = dataset.main(["--raw-root", str(tmp_path), "--as-of", "2026-02-01T00:00Z"])
+
+    assert balance["count"].sum() > 0
+
+
+def test_as_of_requires_a_timezone(tmp_path):
+    with pytest.raises(SystemExit):
+        dataset.main(["--raw-root", str(tmp_path), "--as-of", "2026-02-01T00:00"])

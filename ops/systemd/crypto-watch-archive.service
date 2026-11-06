@@ -10,4 +10,8 @@ WorkingDirectory=/opt/crypto-watch
 # Contains COINGECKO_API_KEY=...; readable only by ubuntu (chmod 600).
 EnvironmentFile=/etc/crypto-watch/archive.env
 ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-dev python -m streamer.archive \
-    --coin bitcoin --archive-dir /var/lib/crypto-watch/archive
+    --coin bitcoin --root /var/lib/crypto-watch/raw
+# Copy the archive to S3 with the instance role. This server is the only writer
+# of raw/; everyone else reads from S3. No --delete: S3 keeps everything.
+ExecStartPost=/snap/bin/aws s3 sync /var/lib/crypto-watch/raw \
+    s3://crypto-watch-457663127228/raw --only-show-errors --exclude "*.tmp"

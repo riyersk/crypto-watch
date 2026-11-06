@@ -1,8 +1,9 @@
 """Train the LSTM regime classifier on CPU and report test metrics.
 
 Usage:
-    uv run python -m model.train                     # 90-day backfill -> artifacts/
-    uv run python -m model.train --max-epochs 20 --seq-len 48
+    uv run python -m model.train                     # raw archive (hourly) -> artifacts/
+    uv run python -m model.train --as-of 2026-11-05T00:00Z
+    uv run python -m model.train --data some.parquet --max-epochs 20 --seq-len 48
 """
 
 import argparse
@@ -20,7 +21,7 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from features.build import FEATURE_COLUMNS
-from model.dataset import DEFAULT_DATA, load_bars, make_dataset
+from model.dataset import add_data_arguments, bars_from_args, make_dataset
 from model.evaluate import always_flat, evaluate, persistence
 from model.labels import REGIMES, LabelConfig
 from model.lstm import LSTMConfig, RegimeLSTM
@@ -209,7 +210,7 @@ def summary(metrics: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> TrainResult:
     defaults = TrainConfig()
     parser = argparse.ArgumentParser(description="Train the LSTM regime classifier.")
-    parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
+    add_data_arguments(parser)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--seq-len", type=int, default=defaults.seq_len)
     parser.add_argument("--hidden-size", type=int, default=defaults.hidden_size)
@@ -224,7 +225,7 @@ def main(argv: list[str] | None = None) -> TrainResult:
         seed=args.seed,
     )
     label_config = LabelConfig()
-    result = train_model(load_bars(args.data), label_config, config)
+    result = train_model(bars_from_args(args), label_config, config)
     path = save_artifact(result, label_config, config, args.output_dir)
 
     print(summary(result.metrics))

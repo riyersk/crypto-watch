@@ -1,19 +1,28 @@
-# 5-minute and hourly archive on the ops instance
+# Raw data archive on the ops instance
 
-The archive job (`streamer/archive.py`) runs on the ops instance every 12 hours via a systemd timer. CoinGecko serves 5-minute data only for the last day and hourly data only for the last 90 days, so each run saves the latest 24 hours of 5-minute data and 48 hours of hourly data to:
+The archive job (`streamer/archive.py`) runs on the ops instance every 12 hours via a systemd timer. CoinGecko serves 5-minute data only for the last day and hourly data only for the last 90 days, so each run saves the latest 24 hours of 5-minute data and 48 hours of hourly data into the **raw archive**, then copies the archive to S3. Two API calls per run, about 120 per month.
+
+## Layout
 
 ```
-/var/lib/crypto-watch/archive/5min/bitcoin/<YYYY-MM-DD>.parquet
-/var/lib/crypto-watch/archive/1h/bitcoin/<YYYY-MM-DD>.parquet
+/var/lib/crypto-watch/raw/                      (local)
+s3://crypto-watch-457663127228/raw/             (S3, the source of truth)
+└── source=coingecko/
+    ├── granularity=1h/coin=bitcoin/date=2026-11-05/data.parquet
+    └── granularity=5min/coin=bitcoin/date=2026-11-05/data.parquet
 ```
 
-That's two API calls per run, about 120 per month.
+Every row has `timestamp` (the time described), `price`, `volume` and `received_at` (when it was fetched). A value that changes between fetches is stored as a new revision, never overwritten, so `streamer.raw.read_raw(..., as_of=...)` and `model.train --as-of ...` can reproduce exactly what was known at any past time.
 
-This is a manual setup to start collecting data now. It will be moved into the Ansible playbook for the ops instance in Week 3.
+**This instance is the only writer** of `raw/`. Your Mac and other machines read from S3:
+
+```bash
+aws s3 sync s3://crypto-watch-457663127228/raw data/raw --profile crypto-watch
+```
 
 ## One-time setup
 
-All commands run on the ops instance (`ssh crypto-ops`).
+All commands run on the ops instance (`ssh crypto-ops`). This assumes the instance role and AWS CLI from [aws.md](aws.md).
 
 1. **Install uv**
 
@@ -55,11 +64,11 @@ All commands run on the ops instance (`ssh crypto-ops`).
    nano /etc/crypto-watch/archive.env      # add: COINGECKO_API_KEY=your-key
    ```
 
-5. **Create the data directory**
+5. **Create the archive directory**
 
    ```bash
-   sudo mkdir -p /var/lib/crypto-watch/archive
-   sudo chown ubuntu:ubuntu /var/lib/crypto-watch/archive
+   sudo mkdir -p /var/lib/crypto-watch/raw
+   sudo chown ubuntu:ubuntu /var/lib/crypto-watch/raw
    ```
 
 6. **Install and start the timer**
@@ -75,10 +84,10 @@ All commands run on the ops instance (`ssh crypto-ops`).
    ```bash
    sudo systemctl start crypto-watch-archive.service
    journalctl -u crypto-watch-archive.service -n 20 --no-pager
-   ls /var/lib/crypto-watch/archive/bitcoin/
+   aws s3 ls s3://crypto-watch-457663127228/raw/ --recursive | tail
    ```
 
-   The log should show about 288 `5min` points and 48 `1h` points.
+   The log should show about 287 `5min` points and 47 `1h` points (the newest point of each fetch is skipped; see `drop_live_point`).
 
 ## Day to day
 
@@ -86,15 +95,25 @@ All commands run on the ops instance (`ssh crypto-ops`).
 - **Recent runs:** `journalctl -u crypto-watch-archive.service --since "2 days ago"`
 - **Update the code:** `cd /opt/crypto-watch && git pull`, then reinstall the unit files if `ops/systemd/` changed (step 6)
 
-## Upgrading from the 5-minute-only archive
+## Migrating from the earlier layout
 
-Earlier versions wrote 5-minute files directly under `archive/bitcoin/`. After pulling the version that adds hourly data, move them into the new layout once:
+Earlier versions wrote `archive/<granularity>/bitcoin/<date>.parquet` without `received_at`, and the 90-day backfill lived only in DVC. Move both into the raw archive once. `received_at` is set to each file's last-modified time for archive files, and to the backfill's fetch time for the backfill: possibly later than the real fetch, never earlier.
 
 ```bash
-cd /var/lib/crypto-watch/archive
-mkdir -p 5min && mv bitcoin 5min/
+# On your Mac: copy the backfill to the instance
+scp data/raw/bitcoin_hourly_90d.parquet crypto-ops:/tmp/
+
+# On the instance
+ssh crypto-ops
 cd /opt/crypto-watch && git pull
+sudo mkdir -p /var/lib/crypto-watch/raw && sudo chown ubuntu:ubuntu /var/lib/crypto-watch/raw
+~/.local/bin/uv run --frozen --no-dev python -m streamer.migrate_raw \
+    --root /var/lib/crypto-watch/raw \
+    --old-archive /var/lib/crypto-watch/archive \
+    --backfill /tmp/bitcoin_hourly_90d.parquet --backfill-received-at 2026-11-04T18:40:00Z
 sudo cp ops/systemd/crypto-watch-archive.* /etc/systemd/system/ && sudo systemctl daemon-reload
-sudo systemctl start crypto-watch-archive.service
-ls /var/lib/crypto-watch/archive/*/bitcoin/
+sudo systemctl start crypto-watch-archive.service      # archives and syncs to S3
+aws s3 ls s3://crypto-watch-457663127228/raw/ --recursive | head
 ```
+
+Once the S3 listing looks right, the old `/var/lib/crypto-watch/archive` directory can be removed.
