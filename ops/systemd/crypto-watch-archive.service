@@ -1,5 +1,5 @@
 [Unit]
-Description=crypto-watch: archive the last day of 5-minute CoinGecko data
+Description=crypto-watch: archive recent 5-minute and hourly CoinGecko data
 Wants=network-online.target
 After=network-online.target
 
