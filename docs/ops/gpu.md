@@ -44,10 +44,10 @@ Until then, the GPU path is kept working (the retraining pipeline uses it) so it
 
 Run these on your Mac with admin AWS credentials (`aws login --profile crypto-watch`; add `--profile crypto-watch` to each `aws` command or `export AWS_PROFILE=crypto-watch`) from the repo root.
 
-1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`. Give the ops runner its own label so a GPU runner waiting for its job can never pick up a CI job: GitHub → repo Settings → Actions → Runners → the ops runner → add the label `crypto-ops`. Then:
+1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`. Point them at a label only the ops runner has, so a GPU runner waiting for its job can never pick up a CI job. The ops runner already has the label `ops` (GitHub → repo Settings → Actions → Runners shows each runner's labels; GPU runners only ever get their own `gpu-<run id>` label). Then:
 
    ```bash
-   gh variable set CI_RUNNER --body crypto-ops
+   gh variable set CI_RUNNER --body ops
    ```
 
 2. **Look up the network details** of the ops instance:
