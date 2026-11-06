@@ -117,6 +117,8 @@ All commands run on the ops instance (`ssh crypto-ops`) after this code is on `d
   ssh -N -L 5001:127.0.0.1:5000 crypto-ops
   ```
 
+  If the page says "You are not authenticated", the browser hasn't asked for a login yet: the page itself loads without one, but the data it fetches doesn't, and browsers only show the login prompt for pages you open directly. Open <http://localhost:5001/api/2.0/mlflow/experiments/search?max_results=1> once, log in, then go back to <http://localhost:5001>.
+
 ## Access from other machines
 
 Nothing outside the instance can reach the server today: it listens on localhost and the security group has no rule for it. When the GPU runner (#40) and the staging and production servers (Week 3) need it:

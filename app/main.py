@@ -1,7 +1,9 @@
 """FastAPI application entry point.
 
 Run locally with: uv run uvicorn app.main:app --reload
-The model is loaded from $MODEL_PATH (default: artifacts/model.pt) at startup.
+The model is loaded at startup from the MLflow registry if $MODEL_URI is set
+(e.g. models:/crypto-watch-regime@production), otherwise from $MODEL_PATH
+(default: artifacts/model.pt).
 Live features come from the Redis online store at $REDIS_URL, if set.
 """
 
@@ -29,6 +31,14 @@ from app.live import (
 )
 from app.metrics import HttpMetrics, instrument
 from app.predictor import Predictor
+from app.registry import (
+    MODEL_URI_ENV,
+    ModelRef,
+    RegistryClient,
+    RegistryError,
+    cache_dir_from_env,
+    fetch_model,
+)
 from app.schemas import FeatureFreshness, HealthResponse, PredictRequest, PredictResponse
 from feature_store.online import RedisOnlineStore
 
@@ -46,6 +56,25 @@ def load_predictor(path: Path) -> Predictor | None:
     predictor = Predictor.load(path)
     logger.info("Loaded model %s from %s", predictor.version, path)
     return predictor
+
+
+def load_registry_model(
+    uri: str, client: RegistryClient | None = None
+) -> tuple[Predictor | None, str | None]:
+    """Load the version a registry alias points to; returns the predictor and 'name/version'.
+
+    Like a missing file, a failure leaves the API running without a model.
+    """
+    try:
+        ref = ModelRef.parse(uri)
+        fetched = fetch_model(ref, client or RegistryClient.from_env(), cache_dir_from_env())
+    except (ValueError, RegistryError) as err:
+        logger.error("Couldn't load %s (%s); /predict will return 503", uri, err)
+        return None, None
+    predictor = Predictor.load(fetched.path)
+    source = "cache" if fetched.from_cache else "registry"
+    logger.info("Loaded %s version %s (%s) from the %s", ref.name, fetched.version, uri, source)
+    return predictor, f"{ref.name}/{fetched.version}"
 
 
 async def validation_error_response(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -66,19 +95,28 @@ def create_app(
     model_path: Path | None = None,
     online_store: RedisOnlineStore | None = None,
     clock: Callable[[], pd.Timestamp] = utc_now,
+    registry: RegistryClient | None = None,
 ) -> FastAPI:
     """Build the FastAPI application.
 
     A factory keeps tests isolated: each test gets a fresh app and state.
-    Without ``online_store``, one is created from $REDIS_URL if it's set.
+    An explicit ``model_path`` wins; otherwise $MODEL_URI (registry) or
+    $MODEL_PATH is used. Without ``online_store``, one is created from
+    $REDIS_URL if it's set.
     """
     application = FastAPI(title="crypto-watch", version=__version__)
     application.add_exception_handler(RequestValidationError, validation_error_response)
 
-    path = model_path or Path(os.environ.get(MODEL_PATH_ENV, DEFAULT_MODEL_PATH))
-    predictor = load_predictor(path)
+    model_uri = os.environ.get(MODEL_URI_ENV)
+    registry_version = None
+    if model_path is None and model_uri:
+        predictor, registry_version = load_registry_model(model_uri, registry)
+    else:
+        path = model_path or Path(os.environ.get(MODEL_PATH_ENV, DEFAULT_MODEL_PATH))
+        predictor = load_predictor(path)
     application.state.predictor = predictor
     application.state.model_version = predictor.version if predictor else None
+    application.state.model_registry_version = registry_version
     application.state.online_store = online_store if online_store is not None else store_from_env()
     application.state.coin = coin_from_env()
     application.state.max_feature_age = max_age_from_env()
@@ -102,6 +140,7 @@ def create_app(
             status="ok",
             app_version=__version__,
             model_version=application.state.model_version,
+            model_registry_version=application.state.model_registry_version,
             features=FeatureFreshness(
                 status=live.status,
                 bar_time=live.window.bar_time if live.window else None,

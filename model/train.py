@@ -2,6 +2,7 @@
 
 Usage:
     uv run python -m model.train                     # raw archive (hourly) -> artifacts/
+    MLFLOW_TRACKING_URI=http://... uv run python -m model.train   # also log to MLflow
     uv run python -m model.train --as-of 2026-11-05T00:00Z
     uv run python -m model.train --data some.parquet --max-epochs 20 --seq-len 48
 """
@@ -9,6 +10,7 @@ Usage:
 import argparse
 import copy
 import json
+import os
 import random
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -223,6 +225,14 @@ def main(argv: list[str] | None = None) -> TrainResult:
     parser.add_argument("--hidden-size", type=int, default=defaults.hidden_size)
     parser.add_argument("--max-epochs", type=int, default=defaults.max_epochs)
     parser.add_argument("--seed", type=int, default=defaults.seed)
+    parser.add_argument(
+        "--tracking-uri",
+        default=os.environ.get("MLFLOW_TRACKING_URI"),
+        help="log to this MLflow server (default: $MLFLOW_TRACKING_URI; not tracked if unset)",
+    )
+    parser.add_argument(
+        "--no-register", action="store_true", help="log to MLflow but never register the model"
+    )
     args = parser.parse_args(argv)
 
     config = TrainConfig(
@@ -240,6 +250,24 @@ def main(argv: list[str] | None = None) -> TrainResult:
         print(f"Raw archive as of {data['as_of']} (rebuild with --as-of {data['as_of']})")
     print(summary(result.metrics))
     print(f"\nSaved {path} and {args.output_dir / 'metrics.json'}")
+
+    if args.tracking_uri:
+        # Imported only when tracking: MLflow is in the "train" dependency group,
+        # which the serving image doesn't install.
+        from model.tracking import log_training_run
+
+        tracked = log_training_run(
+            args.output_dir,
+            result,
+            label_config,
+            config,
+            data,
+            tracking_uri=args.tracking_uri,
+            register=not args.no_register,
+        )
+        print(f"MLflow run {tracked.run_id}: evaluation {tracked.gate_detail}")
+        if tracked.model_version:
+            print(f"Registered crypto-watch-regime version {tracked.model_version}")
     return result
 
 

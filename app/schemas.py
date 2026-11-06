@@ -20,6 +20,9 @@ class HealthResponse(BaseModel):
     status: str
     app_version: str
     model_version: str | None
+    model_registry_version: str | None = Field(
+        default=None, description="Registered model and version (name/version), if loaded by alias."
+    )
     features: FeatureFreshness
 
 
