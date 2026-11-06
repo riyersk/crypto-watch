@@ -111,3 +111,17 @@ def test_main_records_the_data_it_trained_on(tmp_path, capsys):
     assert data["first_bar"] == bars.index[0].isoformat()
     assert json.loads((out / "metrics.json").read_text())["data"] == data
     assert f"--as-of {data['as_of']}" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(torch.cuda.is_available(), reason="checks the no-GPU error")
+def test_cuda_without_a_gpu_is_a_clear_error(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        train.main(["--data", str(tmp_path / "unused.parquet"), "--device", "cuda"])
+
+    assert "sees no GPU" in capsys.readouterr().err
+
+
+def test_trained_model_is_returned_on_cpu():
+    result = train.train_model(make_bars(), LabelConfig(), FAST)
+
+    assert {p.device.type for p in result.model.parameters()} == {"cpu"}

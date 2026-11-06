@@ -44,6 +44,7 @@ class TrainConfig:
     max_epochs: int = 100
     patience: int = 10  # stop after this many epochs without a better validation macro-F1
     seed: int = 42
+    device: str = "cpu"  # "cuda" on the GPU runner; the returned model is always on CPU
 
 
 @dataclass
@@ -68,8 +69,9 @@ def class_weights(y: np.ndarray, n_classes: int = N_CLASSES) -> np.ndarray:
 
 def predict(model: RegimeLSTM, x: np.ndarray) -> np.ndarray:
     model.eval()
+    device = next(model.parameters()).device
     with torch.no_grad():
-        return model(torch.from_numpy(x)).argmax(dim=1).numpy()
+        return model(torch.from_numpy(x).to(device)).argmax(dim=1).cpu().numpy()
 
 
 def fit(
@@ -79,7 +81,12 @@ def fit(
     y_val: np.ndarray,
     config: TrainConfig,
 ) -> tuple[RegimeLSTM, list[dict[str, float]]]:
-    """Train with class-weighted loss; keep the epoch with the best validation macro-F1."""
+    """Train with class-weighted loss; keep the epoch with the best validation macro-F1.
+
+    Trains on ``config.device`` and returns the model on CPU, so evaluation and
+    the saved artifact are the same wherever it was trained.
+    """
+    device = torch.device(config.device)
     model = RegimeLSTM(
         LSTMConfig(
             n_features=x_train.shape[-1],
@@ -87,8 +94,9 @@ def fit(
             num_layers=config.num_layers,
             dropout=config.dropout,
         )
-    )
-    loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(class_weights(y_train), dtype=torch.float32))
+    ).to(device)
+    weights = torch.tensor(class_weights(y_train), dtype=torch.float32, device=device)
+    loss_fn = nn.CrossEntropyLoss(weight=weights)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
     loader = DataLoader(
         TensorDataset(torch.from_numpy(x_train), torch.from_numpy(y_train)),
@@ -102,6 +110,7 @@ def fit(
         model.train()
         total_loss = 0.0
         for xb, yb in loader:
+            xb, yb = xb.to(device), yb.to(device)
             optimizer.zero_grad()
             loss = loss_fn(model(xb), yb)
             loss.backward()
@@ -120,7 +129,7 @@ def fit(
                 break
 
     model.load_state_dict(best_state)
-    return model, history
+    return model.to("cpu"), history
 
 
 def train_model(
@@ -226,6 +235,12 @@ def main(argv: list[str] | None = None) -> TrainResult:
     parser.add_argument("--max-epochs", type=int, default=defaults.max_epochs)
     parser.add_argument("--seed", type=int, default=defaults.seed)
     parser.add_argument(
+        "--device",
+        choices=["cpu", "cuda"],
+        default=defaults.device,
+        help="train on the GPU with cuda (fails if no GPU is available)",
+    )
+    parser.add_argument(
         "--tracking-uri",
         default=os.environ.get("MLFLOW_TRACKING_URI"),
         help="log to this MLflow server (default: $MLFLOW_TRACKING_URI; not tracked if unset)",
@@ -240,7 +255,10 @@ def main(argv: list[str] | None = None) -> TrainResult:
         hidden_size=args.hidden_size,
         max_epochs=args.max_epochs,
         seed=args.seed,
+        device=args.device,
     )
+    if config.device == "cuda" and not torch.cuda.is_available():
+        parser.error("--device cuda, but PyTorch sees no GPU (is the CUDA build installed?)")
     label_config = LabelConfig()
     bars, data = load_training_data(args)
     result = train_model(bars, label_config, config)
