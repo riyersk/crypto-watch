@@ -39,9 +39,17 @@ def archive_granularity(
     root: Path,
     api_key: str,
     now: pd.Timestamp | None = None,
+    days: int | None = None,
 ) -> list[Path]:
-    """Fetch the latest window for one granularity and merge it into the raw archive."""
-    payload = fetch_market_chart(coin, GRANULARITY_DAYS[granularity], api_key)
+    """Fetch the latest window for one granularity and merge it into the raw archive.
+
+    ``days`` widens the hourly window (2-90) to fill a longer gap; by default
+    the window in GRANULARITY_DAYS is used.
+    """
+    days = days if days is not None else GRANULARITY_DAYS[granularity]
+    if granularity == "5min" and days != 1:
+        raise ValueError("CoinGecko returns 5-minute data only for days=1")
+    payload = fetch_market_chart(coin, days, api_key)
     received_at = now if now is not None else pd.Timestamp.now(tz="UTC")
     frame = drop_live_point(market_chart_to_frame(payload)).assign(received_at=received_at)
     paths = write_raw(frame, root, RawSeries(SOURCE, granularity, coin))
