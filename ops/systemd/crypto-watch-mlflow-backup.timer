@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the crypto-watch MLflow database daily
+
+[Timer]
+OnCalendar=*-*-* 06:17:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
