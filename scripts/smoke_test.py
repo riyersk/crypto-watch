@@ -14,8 +14,9 @@ import urllib.request
 REGIMES = {"bearish", "flat", "bullish"}
 
 
-def request(url: str, body: dict | None = None) -> tuple[int, dict]:
-    data = json.dumps(body).encode() if body is not None else None
+def request(url: str, body: dict | None = None, post: bool = False) -> tuple[int, dict]:
+    """GET, or POST when ``body`` is given or ``post`` is set (an empty POST body)."""
+    data = json.dumps(body).encode() if body is not None else (b"" if post else None)
     req = urllib.request.Request(url, data=data, headers={"content-type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as response:
@@ -64,6 +65,14 @@ def main() -> int:
             raise SystemExit("FAIL: probabilities don't sum to 1")
     elif status != 503:
         raise SystemExit(f"FAIL: expected 503 without a model, got {status}")
+
+    # Live prediction: 200 with fresh features and a model, otherwise 503 with a reason.
+    features = health.get("features", {}).get("status")
+    status, live = request(f"{base}/predict", post=True)
+    print(f"live predict (features {features}): {status} {live}")
+    expected = 200 if args.expect_model and features == "fresh" else 503
+    if status != expected:
+        raise SystemExit(f"FAIL: live /predict returned {status}, expected {expected}")
 
     print("OK")
     return 0

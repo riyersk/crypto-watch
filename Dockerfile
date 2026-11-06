@@ -30,6 +30,7 @@ RUN groupadd --system --gid 10001 app \
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY app/ app/
+COPY feature_store/ feature_store/
 COPY features/ features/
 COPY model/ model/
 
