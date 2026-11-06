@@ -20,6 +20,10 @@ import pandas as pd
 
 COLUMNS = ["timestamp", "price", "volume", "received_at"]
 PARTITION_FILE = "data.parquet"
+# Reads always return times at this resolution. Partitions written at
+# different times can come back as ns or us, and the same as_of read must
+# return an identical frame.
+TIME_DTYPE = "datetime64[us, UTC]"
 
 
 @dataclass(frozen=True)
@@ -42,10 +46,10 @@ class RawSeries:
 def empty() -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "timestamp": pd.Series(dtype="datetime64[ns, UTC]"),
+            "timestamp": pd.Series(dtype=TIME_DTYPE),
             "price": pd.Series(dtype=float),
             "volume": pd.Series(dtype=float),
-            "received_at": pd.Series(dtype="datetime64[ns, UTC]"),
+            "received_at": pd.Series(dtype=TIME_DTYPE),
         }
     )
 
@@ -122,6 +126,7 @@ def read_raw(
         rows.sort_values(["timestamp", "received_at"], kind="stable")
         .drop_duplicates(subset="timestamp", keep="last")
         .reset_index(drop=True)[COLUMNS]
+        .astype({"timestamp": TIME_DTYPE, "received_at": TIME_DTYPE})
     )
 
 
