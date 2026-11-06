@@ -65,7 +65,7 @@ uv run python -m model.train     # train, compare with baselines, save to artifa
 uv run python -m model.train --as-of 2026-11-05T00:00Z   # only data received by then (reproducible)
 ```
 
-`model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
+Without `--as-of`, training pins it to the current time and records it, with the first and last bar used, in `artifacts/model.pt` and `metrics.json`, so any run can be rebuilt with `--as-of`. `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
 
 ## Docker
 

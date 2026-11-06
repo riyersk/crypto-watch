@@ -73,6 +73,33 @@ def bars_from_args(args: argparse.Namespace) -> pd.DataFrame:
     return load_raw_bars(args.raw_root, as_of=args.as_of)
 
 
+def load_training_data(
+    args: argparse.Namespace, now: pd.Timestamp | None = None
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Bars for training plus a record of exactly which data they came from.
+
+    Reading the raw archive without ``--as-of`` pins ``as_of`` to ``now``, so
+    the run can be rebuilt later: data received afterwards (new hours,
+    revisions, imported history) never changes what an ``as_of`` read returns.
+    The record also holds the first bar, where the exponential averages behind
+    MACD and RSI started; serving must start from the same bar to match.
+    """
+    if args.data is not None:
+        bars = load_bars(args.data)
+        record = {"source": "file", "path": str(args.data)}
+    else:
+        as_of = args.as_of if args.as_of is not None else (now or pd.Timestamp.now(tz="UTC"))
+        as_of = as_of.floor("s")
+        bars = load_raw_bars(args.raw_root, as_of=as_of)
+        record = {
+            "source": "raw_archive",
+            "raw_root": str(args.raw_root),
+            "as_of": as_of.isoformat(),
+        }
+    record |= {"first_bar": bars.index[0].isoformat(), "last_bar": bars.index[-1].isoformat()}
+    return bars, record
+
+
 def main(argv: list[str] | None = None) -> pd.DataFrame:
     defaults = LabelConfig()
     parser = argparse.ArgumentParser(description="Show dataset size and class balance.")
