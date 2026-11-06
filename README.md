@@ -75,6 +75,10 @@ MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline \
   MLFLOW_TRACKING_PASSWORD=... uv run python -m model.train
 ```
 
+## Training on a GPU
+
+`gh workflow run train-gpu.yml` trains on an on-demand EC2 GPU (g4dn.xlarge) that registers itself as a one-job runner and terminates afterwards, with a 2-hour hard cap. The run is logged to MLflow, and the results table appears on the run's summary page. Setup and guardrails: [docs/ops/gpu.md](docs/ops/gpu.md). Locally, `model.train --device cuda` trains on a GPU if PyTorch has one.
+
 ## Docker
 
 The image contains only the serving code and its locked dependencies (CPU-only PyTorch on Linux) and runs as a non-root user. The model isn't baked in: either mount it at `MODEL_PATH` (default `/models/model.pt`) or set `MODEL_URI` to load it from the MLflow registry (below). MLflow's client isn't in the image either; serving fetches the model with two REST calls.
