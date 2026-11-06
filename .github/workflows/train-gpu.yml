@@ -36,7 +36,8 @@ jobs:
   launch:
     name: launch GPU runner
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
-    timeout-minutes: 10
+    # Up to 15 minutes waiting for GPU quota or capacity, then up to 15 for the runner to boot.
+    timeout-minutes: 35
     outputs:
       instance-id: ${{ steps.launch.outputs.instance-id }}
       label: ${{ steps.label.outputs.label }}
