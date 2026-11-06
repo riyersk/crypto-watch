@@ -57,7 +57,13 @@ select = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["app/tests", "streamer/tests", "features/tests", "model/tests"]
+testpaths = [
+    "app/tests",
+    "streamer/tests",
+    "features/tests",
+    "feature_store/tests",
+    "model/tests",
+]
 pythonpath = ["."]
 addopts = "-ra"
 markers = [
@@ -65,7 +71,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["app", "features", "model", "streamer"]
+source = ["app", "feature_store", "features", "model", "streamer"]
 omit = ["*/tests/*"]
 branch = true
 

@@ -10,14 +10,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from feature_store.offline import load_bars as load_archive_bars
 from features.bars import to_hourly_bars
 from features.build import FEATURE_COLUMNS, build_features
 from model.labels import LabelConfig, class_balance, make_labels
-from streamer.raw import RawSeries, read_raw
 
 DEFAULT_DATA = Path("data/raw/bitcoin_hourly_90d.parquet")
 DEFAULT_RAW_ROOT = Path("data/raw")
-TRAINING_SOURCE, TRAINING_GRANULARITY = "coingecko", "1h"
 
 
 def make_dataset(
@@ -45,16 +44,10 @@ def load_raw_bars(
     """Hourly bars from the raw archive, using only data received by ``as_of``.
 
     Without ``as_of``, everything in the archive is used. With it, the result
-    is reproducible: later fetches and revisions can't change it.
+    is reproducible: later fetches and revisions can't change it. Reads through
+    the feature store, so training and serving load data the same way.
     """
-    series = RawSeries(TRAINING_SOURCE, TRAINING_GRANULARITY, coin)
-    raw = read_raw(root, series, as_of=as_of)
-    if raw.empty:
-        raise ValueError(
-            f"No {TRAINING_GRANULARITY} {coin} data under {root}. Sync the raw archive from S3 "
-            "first (see README)."
-        )
-    return to_hourly_bars(raw[["timestamp", "price", "volume"]], as_of=as_of)
+    return load_archive_bars(root, coin, as_of)
 
 
 def utc_timestamp(value: str) -> pd.Timestamp:
