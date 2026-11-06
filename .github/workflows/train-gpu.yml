@@ -1,0 +1,120 @@
+name: train-gpu
+
+# Train the model on an on-demand EC2 GPU instance and log the run to MLflow.
+# The instance registers itself as a runner for this one job and terminates
+# afterwards. Setup: docs/ops/gpu.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      register:
+        description: Register the model if it passes the evaluation gate
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      register:
+        type: boolean
+        default: true
+    outputs:
+      model-version:
+        description: Registered model version, or empty if nothing was registered
+        value: ${{ jobs.train.outputs.model-version }}
+
+# One GPU instance at a time (the account's GPU quota fits one g4dn.xlarge).
+concurrency:
+  group: train-gpu
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_DEFAULT_REGION: us-east-1
+
+jobs:
+  launch:
+    name: launch GPU runner
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 10
+    outputs:
+      instance-id: ${{ steps.launch.outputs.instance-id }}
+      label: ${{ steps.label.outputs.label }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - id: label
+        run: echo "label=gpu-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+
+      - id: launch
+        env:
+          RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+          RUN_LABEL: ${{ steps.label.outputs.label }}
+          GPU_SUBNET_ID: ${{ vars.GPU_SUBNET_ID }}
+          GPU_SECURITY_GROUP_ID: ${{ vars.GPU_SECURITY_GROUP_ID }}
+          GPU_AMI_SSM_PARAM: ${{ vars.GPU_AMI_SSM_PARAM }}  # empty: launch.sh's default
+        run: ops/gpu/launch.sh
+
+  train:
+    name: train on GPU
+    needs: launch
+    runs-on: ${{ needs.launch.outputs.label }}
+    # Boot (~5 min) + install (~5 min) + training; the instance itself is capped at 2 hours.
+    timeout-minutes: 100
+    outputs:
+      model-version: ${{ steps.result.outputs.model-version }}
+    env:
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
+      MLFLOW_TRACKING_USERNAME: pipeline
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
+      # CUDA build of the locked PyTorch version. Only this job uses it.
+      TORCH_CUDA_INDEX: ${{ vars.TORCH_CUDA_INDEX || 'https://download.pytorch.org/whl/cu128' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: GPU is visible
+        run: nvidia-smi
+
+      - name: Install dependencies with CUDA PyTorch
+        run: |
+          uv sync --locked --no-group dev
+          version=$(uv run --no-sync python -c 'import torch; print(torch.__version__.split("+")[0])')
+          uv pip install --reinstall-package torch "torch==$version" --index-url "$TORCH_CUDA_INDEX"
+
+      - name: PyTorch sees the GPU
+        run: |
+          uv run --no-sync python -c '
+          import torch
+          assert torch.cuda.is_available(), "PyTorch was not built with CUDA or sees no GPU"
+          print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))
+          '
+
+      - name: Fetch the raw archive
+        run: aws s3 sync s3://crypto-watch-457663127228/raw data/raw --only-show-errors
+
+      - name: Train
+        run: uv run --no-sync python -m model.train --device cuda ${{ !inputs.register && '--no-register' || '' }}
+
+      - name: Training summary
+        if: always()
+        run: |
+          if [ -f artifacts/metrics.json ]; then
+            python3 scripts/training_summary.py artifacts >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - id: result
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("artifacts/mlflow.json"))["model_version"] or "")')
+          echo "model-version=$version" >> "$GITHUB_OUTPUT"
+
+  terminate:
+    name: terminate GPU instance
+    needs: [launch, train]
+    # Runs even if training failed or the workflow was cancelled.
+    if: always() && needs.launch.outputs.instance-id != ''
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 5
+    steps:
+      - run: aws ec2 terminate-instances --instance-ids "${{ needs.launch.outputs.instance-id }}"
