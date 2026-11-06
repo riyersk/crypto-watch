@@ -42,36 +42,41 @@ Until then, the GPU path is kept working (the retraining pipeline uses it) so it
 
 ## Setup
 
-Run these on your Mac with admin AWS credentials (`aws login --profile crypto-watch`; add `--profile crypto-watch` to each `aws` command or `export AWS_PROFILE=crypto-watch`) from the repo root.
+Run steps 1–7 on your Mac from the repo root, **in one terminal session**: later steps use shell variables that step 2 sets. Log in to AWS first with credentials that can manage EC2 and IAM:
 
-1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`. Point them at a label only the ops runner has, so a GPU runner waiting for its job can never pick up a CI job. The ops runner already has the label `ops` (GitHub → repo Settings → Actions → Runners shows each runner's labels; GPU runners only ever get their own `gpu-<run id>` label). Then:
+```bash
+aws login --profile crypto-watch
+export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
+```
+
+1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`. Point them at a label only the ops runner has, so a GPU runner waiting for its job can never pick up a CI job. The ops runner already has the label `ops` (GitHub → repo Settings → Actions → Runners shows each runner's labels); GPU runners only ever get their own `gpu-<run id>` label.
 
    ```bash
    gh variable set CI_RUNNER --body ops
    ```
 
-2. **Look up the network details** of the ops instance:
+2. **Look up the ops instance** by its Elastic IP, and its network details and role:
 
    ```bash
-   export AWS_DEFAULT_REGION=us-east-1
-   OPS_ID=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=crypto-watch-ops" \
-     "Name=instance-state-name,Values=running" --query 'Reservations[0].Instances[0].InstanceId' --output text)
-   VPC_ID=$(aws ec2 describe-instances --instance-ids $OPS_ID --query 'Reservations[0].Instances[0].VpcId' --output text)
-   SUBNET_ID=$(aws ec2 describe-instances --instance-ids $OPS_ID --query 'Reservations[0].Instances[0].SubnetId' --output text)
-   OPS_SG=$(aws ec2 describe-instances --instance-ids $OPS_ID --query 'Reservations[0].Instances[0].SecurityGroups[0].GroupId' --output text)
-   OPS_IP=$(aws ec2 describe-instances --instance-ids $OPS_ID --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
-   echo "$OPS_ID $VPC_ID $SUBNET_ID $OPS_SG $OPS_IP"
+   read -r OPS_ID VPC_ID SUBNET_ID OPS_SG OPS_IP OPS_PROFILE_ARN < <(
+     aws ec2 describe-instances --filters "Name=ip-address,Values=52.207.57.127" \
+       --query 'Reservations[0].Instances[0].[InstanceId, VpcId, SubnetId, SecurityGroups[0].GroupId, PrivateIpAddress, IamInstanceProfile.Arn]' \
+       --output text)
+   OPS_ROLE=$(aws iam get-instance-profile --instance-profile-name "${OPS_PROFILE_ARN##*/}" \
+     --query 'InstanceProfile.Roles[0].RoleName' --output text)
+   echo "instance $OPS_ID  vpc $VPC_ID  subnet $SUBNET_ID  sg $OPS_SG  private ip $OPS_IP  role $OPS_ROLE"
    ```
 
-   If `OPS_ID` is `None`, your instance's Name tag differs; use its ID from the console instead.
+   All six values should be filled in, and the role should be `crypto-watch-ops` (see [aws.md](aws.md)). If the first command prints `None`, the Elastic IP isn't attached to the instance; check EC2 → Elastic IPs.
 
 3. **Security group for GPU instances** (no inbound rules; outbound open for GitHub, PyPI and S3), and let it reach MLflow on the ops instance:
 
    ```bash
    GPU_SG=$(aws ec2 create-security-group --group-name crypto-watch-gpu \
-     --description "crypto-watch GPU training runners" --vpc-id $VPC_ID --query GroupId --output text)
-   aws ec2 authorize-security-group-ingress --group-id $OPS_SG \
+     --description "crypto-watch GPU training runners" --vpc-id "$VPC_ID" --query GroupId --output text)
+   aws ec2 authorize-security-group-ingress --group-id "$OPS_SG" \
      --ip-permissions "IpProtocol=tcp,FromPort=5000,ToPort=5000,UserIdGroupPairs=[{GroupId=$GPU_SG,Description=MLflow from GPU runners}]"
+   echo "gpu sg $GPU_SG"
    ```
 
 4. **Role for GPU instances** (read the raw archive, nothing else):
@@ -85,10 +90,10 @@ Run these on your Mac with admin AWS credentials (`aws login --profile crypto-wa
    aws iam add-role-to-instance-profile --instance-profile-name crypto-watch-gpu --role-name crypto-watch-gpu
    ```
 
-5. **Let the ops instance launch and terminate GPU instances:**
+5. **Let the ops instance launch and terminate GPU instances** (an inline policy on its role):
 
    ```bash
-   aws iam put-role-policy --role-name crypto-watch-ops --policy-name gpu-launcher \
+   aws iam put-role-policy --role-name "$OPS_ROLE" --policy-name gpu-launcher \
      --policy-document file://ops/iam/gpu-launcher-policy.json
    ```
 
@@ -107,22 +112,24 @@ Run these on your Mac with admin AWS credentials (`aws login --profile crypto-wa
    gh variable set GPU_AMI_SSM_PARAM --body <name>
    ```
 
-7. **A token that can register runners.** GitHub → Settings → Developer settings → Fine-grained tokens → Generate: resource owner your account, only the `crypto-watch` repository, permission **Administration: Read and write** (nothing else), expiry 90 days. Then:
+7. **Secrets and variables for the workflow.** First create a token that can register runners: GitHub → your profile → Settings → Developer settings → Fine-grained tokens → Generate new token. Resource owner: your account; repository access: only `crypto-watch`; permissions: **Administration: Read and write**, nothing else; expiry: 90 days. Then:
 
    ```bash
    gh secret set RUNNER_ADMIN_TOKEN            # paste the token
-   gh secret set MLFLOW_PIPELINE_PASSWORD      # paste the pipeline account's password
-   gh variable set GPU_SUBNET_ID --body $SUBNET_ID
-   gh variable set GPU_SECURITY_GROUP_ID --body $GPU_SG
+   gh secret set MLFLOW_PIPELINE_PASSWORD      # paste the pipeline account's MLflow password
+   gh variable set GPU_SUBNET_ID --body "$SUBNET_ID"
+   gh variable set GPU_SECURITY_GROUP_ID --body "$GPU_SG"
    gh variable set MLFLOW_PRIVATE_URI --body "http://$OPS_IP:5000"
+   gh variable list                            # CI_RUNNER, GPU_SUBNET_ID, GPU_SECURITY_GROUP_ID, MLFLOW_PRIVATE_URI
    ```
 
-8. **Let MLflow accept connections from the VPC.** On the ops instance, after this code is on `develop`:
+8. **Let MLflow accept connections from the VPC.** On the ops instance (`ssh crypto-ops`), install the current service file. It listens on all interfaces (the security group decides who can connect), with one worker and no periodic task runner:
 
    ```bash
    cd /opt/crypto-watch && git pull
    sudo cp ops/systemd/crypto-watch-mlflow.service /etc/systemd/system/
    sudo systemctl daemon-reload && sudo systemctl restart crypto-watch-mlflow.service
+   curl -s http://127.0.0.1:5000/health; echo   # OK
    ```
 
 ## Running it
@@ -134,4 +141,4 @@ gh run watch
 
 The run's summary page shows the results table, the evaluation gate and a link to the MLflow run (open the SSH tunnel first). The retraining pipeline (#41) calls this workflow.
 
-To check nothing is left running: `aws ec2 describe-instances --filters Name=tag:Purpose,Values=gpu-training Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].InstanceId'` should print `[]`.
+To check nothing is left running (with `AWS_PROFILE` and `AWS_DEFAULT_REGION` set as above): `aws ec2 describe-instances --filters Name=tag:Purpose,Values=gpu-training Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].InstanceId'` should print `[]`.
