@@ -102,3 +102,22 @@ jobs:
         run: |
           docker rm --force "$CONTAINER" || true
           docker image rm "$IMAGE" || true
+
+  data:
+    name: data
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # Fails if any DVC-tracked file isn't in the S3 remote (e.g. dvc add without dvc push).
+      # Credentials come from the runner instance's IAM role.
+      - name: Pull DVC-tracked data from S3
+        run: uv run dvc pull
+

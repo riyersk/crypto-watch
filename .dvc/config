@@ -1,0 +1,5 @@
+[core]
+    remote = s3
+['remote "s3"']
+    url = s3://crypto-watch-457663127228/dvc
+    region = us-east-1
