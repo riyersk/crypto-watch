@@ -7,6 +7,9 @@ After=network-online.target
 User=ubuntu
 WorkingDirectory=/opt/crypto-watch/ops/mlflow
 Environment=AWS_DEFAULT_REGION=us-east-1
+# MLflow also starts a background task runner (~180 MB) for GenAI features we
+# don't use (scheduled scorers, trace maintenance).
+Environment=MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false
 # Login: users and permissions live in auth.db; the admin account is created
 # from this file on first start (see docs/ops/mlflow.md).
 Environment=MLFLOW_AUTH_CONFIG_PATH=/etc/crypto-watch/mlflow-auth.ini
