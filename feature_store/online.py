@@ -69,8 +69,13 @@ class RedisOnlineStore:
         self.prefix = prefix
 
     @classmethod
-    def from_url(cls, url: str) -> "RedisOnlineStore":
-        return cls(redis.Redis.from_url(url))
+    def from_url(cls, url: str, timeout_seconds: float = 5.0) -> "RedisOnlineStore":
+        """Connect lazily; a down or unreachable Redis fails within ``timeout_seconds``."""
+        return cls(
+            redis.Redis.from_url(
+                url, socket_timeout=timeout_seconds, socket_connect_timeout=timeout_seconds
+            )
+        )
 
     def key(self, coin: str) -> str:
         return f"{self.prefix}:{coin}"
