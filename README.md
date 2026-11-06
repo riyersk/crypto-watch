@@ -67,9 +67,17 @@ uv run python -m model.train --as-of 2026-11-05T00:00Z   # only data received by
 
 Without `--as-of`, training pins it to the current time and records it, with the first and last bar used, in `artifacts/model.pt` and `metrics.json`, so any run can be rebuilt with `--as-of`. `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
 
+**Tracking in MLflow.** With `MLFLOW_TRACKING_URI` set (plus `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`; see [docs/ops/mlflow.md](docs/ops/mlflow.md)), each run is also logged to MLflow: parameters, metrics with the baselines, per-epoch history, data lineage (`as_of`, first and last bar), the git commit, and the model file. If the model beats every baseline on test macro-F1, it's registered as a new version of `crypto-watch-regime`, tagged `evaluation=passed`. Training never moves the `staging` or `production` aliases; the retraining pipeline does. `--no-register` logs without registering.
+
+```bash
+ssh -N -L 5001:127.0.0.1:5000 crypto-ops &          # tunnel to the MLflow server
+MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline \
+  MLFLOW_TRACKING_PASSWORD=... uv run python -m model.train
+```
+
 ## Docker
 
-The image contains only the serving code and its locked dependencies (CPU-only PyTorch on Linux) and runs as a non-root user. The model isn't baked in: mount it (or, later, download it from MLflow) at `MODEL_PATH`, default `/models/model.pt`.
+The image contains only the serving code and its locked dependencies (CPU-only PyTorch on Linux) and runs as a non-root user. The model isn't baked in: either mount it at `MODEL_PATH` (default `/models/model.pt`) or set `MODEL_URI` to load it from the MLflow registry (below). MLflow's client isn't in the image either; serving fetches the model with two REST calls.
 
 ```bash
 docker build -t crypto-watch .
@@ -105,7 +113,12 @@ uv run python -m model.regression build
 | `POST /predict` | Regime and class probabilities for the latest completed hour (no body), or for a posted window |
 | `GET /metrics` | Prometheus metrics |
 
-The service loads the model from `$MODEL_PATH` (default `artifacts/model.pt`, created by `model.train`). Without a model it still starts, and `/predict` returns 503.
+The service loads its model at startup, from one of:
+
+- **The MLflow registry**, when `MODEL_URI` is set, e.g. `models:/crypto-watch-regime@production`, with `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` (the read-only `reader` account is enough). Downloads are cached by version under `MODEL_CACHE_DIR` (default: a temp folder; mount a volume to keep it across restarts). If MLflow is unreachable, the version the alias pointed to last time is loaded from the cache. `/health` shows it as `model_registry_version` (`crypto-watch-regime/7`).
+- **A file**, `$MODEL_PATH` (default `artifacts/model.pt`, created by `model.train`).
+
+Without a model it still starts, and `/predict` returns 503.
 
 **Live predictions.** `POST /predict` with no body reads the latest feature window from Redis (`$REDIS_URL`, written by the streamer) and returns the regime for the hours after `bar_time`, the newest completed hour used. It returns 503 with a reason when Redis isn't configured or reachable, no window is stored, the newest hour closed more than 75 minutes ago (`$FEATURE_MAX_AGE_MINUTES`), or the stored features don't match the model. `/health` shows the same status under `features` (`fresh`, `stale`, `missing`, `unavailable` or `not_configured`).
 
