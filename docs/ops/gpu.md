@@ -25,6 +25,21 @@ wait until runner online     model.train --device cuda             failed or was
 
 **Spot instances** would cost roughly a third, but the account's spot quota for G instances is 0. Request "All G and VT Spot Instance Requests" = 4 in Service Quotas to enable them later.
 
+## Why a GPU at all
+
+For the current model, the GPU is a **DevOps exercise**, not a performance need. The LSTM has 32 hidden units and reads 24 hours × 7 features: training takes about a minute on CPU, and one prediction takes well under a millisecond. What this workflow builds is the machinery: launching cloud GPUs on demand from CI, one-job runners, CUDA builds kept out of every other environment, cost guardrails, least-privilege roles, and reporting.
+
+**Serving stays on CPU.** For a model this size, copying a window to a GPU and back takes longer than computing the prediction. An always-on g4dn.xlarge would cost about $380 a month to serve one prediction an hour, and the CUDA build of PyTorch would add a few gigabytes to the image.
+
+**The GPU starts to pay off when the scope grows**, roughly in this order:
+
+- **Bigger models:** longer windows (weeks of hourly or 5-minute bars), more layers or hidden units, attention or transformer models. Training time grows from minutes to hours, and the GPU's speedup becomes real.
+- **More data:** years of history (#46), many coins trained together, more features (#45, #49).
+- **Many training runs:** hyperparameter searches, walk-forward evaluation (#47) with a model per fold, several model variants per retraining.
+- **Batch inference on the platform:** scoring years of history for backtests, or many candidate models over the same data. That would run like this workflow (launch a GPU, process everything, terminate), not as part of the always-on API. The code change is small: `Predictor` would take a device the way training does.
+
+Until then, the GPU path is kept working (the retraining pipeline uses it) so it's ready when a model needs it.
+
 ## Setup
 
 Run these on your Mac with admin AWS credentials (`aws login --profile crypto-watch`; add `--profile crypto-watch` to each `aws` command or `export AWS_PROFILE=crypto-watch`) from the repo root.
