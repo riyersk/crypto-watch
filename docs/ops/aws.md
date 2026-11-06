@@ -10,9 +10,9 @@ One private S3 bucket holds everything that shouldn't live in Git:
 
 Access:
 - **Ops instance** (archive job and the GitHub Actions runner): an IAM **role** attached to the instance. No access keys on the server or in GitHub.
-- **Your Mac** (`dvc push` during development): a dedicated IAM user limited to this bucket.
+- **Your Mac** (`dvc push` during development): `aws login` with your own console user, which gives temporary credentials. No access keys stored locally.
 
-Both use the same bucket-scoped policy. Everything below is in region `us-east-1`.
+The instance role uses a bucket-scoped policy. Everything below is in region `us-east-1`.
 
 ## 1. Bucket
 
@@ -69,24 +69,29 @@ aws s3 ls s3://BUCKET                # empty output, no error
 
 Because the GitHub Actions runner runs on this instance, CI jobs get the same access automatically.
 
-## 4. User for local development
+## 4. Local development credentials
 
-IAM → Users → **Create user**:
-- **Name:** `crypto-watch-dev`, no console access
-- **Permissions:** attach `crypto-watch-s3-rw` directly
-- Then **Security credentials → Create access key → Command Line Interface (CLI)**
-
-On your Mac, store it in a named profile (never in the repo):
+Use AWS CLI v2's `aws login`: sign in through the browser with your console user (with MFA), and the CLI gets temporary credentials. Nothing long-lived is stored on your Mac. The session expires; run `aws login` again when it does.
 
 ```bash
-brew install awscli
-aws configure --profile crypto-watch      # paste the key; region us-east-1; output json
+brew install awscli                       # v2
+aws login --profile crypto-watch          # browser sign-in; choose region us-east-1
+aws sts get-caller-identity --profile crypto-watch
 aws s3 ls s3://BUCKET --profile crypto-watch
+```
+
+If DVC can't find credentials from the login session (its bundled AWS libraries may predate `aws login`), add a second profile that asks the CLI for them, and point DVC at that one instead:
+
+```ini
+# ~/.aws/config
+[profile crypto-watch-dvc]
+region = us-east-1
+credential_process = aws configure export-credentials --profile crypto-watch --format process
 ```
 
 ## 5. DVC
 
-The repo's `.dvc/config` points the default remote at `s3://BUCKET/dvc`. Tell DVC to use the profile on your Mac only (this writes to the git-ignored `.dvc/config.local`):
+The repo's `.dvc/config` points the default remote at `s3://BUCKET/dvc`. Tell DVC which profile to use on your Mac only (this writes to the git-ignored `.dvc/config.local`; use `crypto-watch-dvc` if you needed the fallback above):
 
 ```bash
 uv run dvc remote modify --local s3 profile crypto-watch
