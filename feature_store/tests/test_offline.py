@@ -15,7 +15,10 @@ def test_feature_frame_matches_features_built_from_the_same_bars(tmp_path):
     frame = feature_frame(tmp_path)
 
     expected = build_features(bars)[FEATURE_COLUMNS]
-    pd.testing.assert_frame_equal(frame, expected, check_freq=False, check_names=False)
+    # Index resolution (ns or us) depends on how pandas read the file; only values matter.
+    pd.testing.assert_frame_equal(
+        frame, expected, check_freq=False, check_names=False, check_index_type=False
+    )
     assert frame.index[0] == bars.index[LOOKBACK_BARS - 1]
 
 

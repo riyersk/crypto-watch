@@ -23,9 +23,7 @@ def write_bars(
 ) -> None:
     """Archive ``bars``: all received at ``received_at``, or each ``delay`` after its hour."""
     received = (
-        pd.Timestamp(received_at)
-        if received_at is not None
-        else bars.index + pd.Timedelta(delay)
+        pd.Timestamp(received_at) if received_at is not None else bars.index + pd.Timedelta(delay)
     )
     rows = pd.DataFrame(
         {
