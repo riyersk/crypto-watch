@@ -41,7 +41,7 @@ uv run --env-file .env python -m streamer.backfill   # 90 days of hourly bitcoin
 
 A separate job archives 5-minute and hourly data every 12 hours on the ops instance, since CoinGecko only serves 5-minute granularity for the most recent day and hourly granularity for the last 90 days. See [docs/ops/archive.md](docs/ops/archive.md).
 
-Data files are versioned with [DVC](https://dvc.org/), not Git: Git tracks the small `*.dvc` pointer files, and `dvc pull` fetches the data once a DVC remote is configured.
+Data files are versioned with [DVC](https://dvc.org/), not Git: Git tracks the small `*.dvc` pointer files and the data lives in S3. After `aws login --profile crypto-watch` (see [docs/ops/aws.md](docs/ops/aws.md)), `uv run dvc pull` fetches it and `uv run dvc push` uploads new versions. CI checks that every tracked file is in S3.
 
 ## Training (CPU)
 

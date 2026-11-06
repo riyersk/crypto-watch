@@ -1,6 +1,6 @@
 # AWS: S3 bucket and IAM access
 
-One private S3 bucket holds everything that shouldn't live in Git:
+One private S3 bucket, `crypto-watch-457663127228`, holds everything that shouldn't live in Git. In the commands below, `BUCKET` stands for that name.
 
 | Prefix | Contents |
 |---|---|
@@ -91,7 +91,7 @@ credential_process = aws configure export-credentials --profile crypto-watch --f
 
 ## 5. DVC
 
-The repo's `.dvc/config` points the default remote at `s3://BUCKET/dvc`. Tell DVC which profile to use on your Mac only (this writes to the git-ignored `.dvc/config.local`; use `crypto-watch-dvc` if you needed the fallback above):
+The repo's `.dvc/config` points the default remote at `s3://crypto-watch-457663127228/dvc`. Tell DVC which profile to use on your Mac only (this writes to the git-ignored `.dvc/config.local`; use `crypto-watch-dvc` if you needed the fallback above):
 
 ```bash
 uv run dvc remote modify --local s3 profile crypto-watch
