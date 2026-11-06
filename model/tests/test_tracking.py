@@ -40,8 +40,14 @@ def trained(tmp_path_factory):
 
 
 @pytest.fixture
-def tracking_uri(tmp_path):
-    """A throwaway local MLflow store; MLflow's global state is reset afterwards."""
+def tracking_uri(tmp_path, monkeypatch):
+    """A throwaway local MLflow store; MLflow's global state is reset afterwards.
+
+    MLflow 3 refuses its file-based store unless asked; the database store
+    needs the full mlflow package, which the train group doesn't install. The
+    file store behaves the same for everything these tests check.
+    """
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
     uri = (tmp_path / "mlruns").as_uri()
     yield uri
     # set_tracking_uri and set_experiment also set environment variables.
