@@ -10,7 +10,7 @@ WorkingDirectory=/opt/crypto-watch
 # COINGECKO_API_KEY=... and, once Redis is running, REDIS_URL=redis://...
 # Readable only by ubuntu (chmod 600).
 EnvironmentFile=/etc/crypto-watch/archive.env
-ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-dev python -m streamer.live \
+ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-default-groups python -m streamer.live \
     --coin bitcoin --root /var/lib/crypto-watch/raw
 # Copy the archive to S3 with the instance role. This server is the only writer
 # of raw/; everyone else reads from S3. No --delete: S3 keeps everything.
