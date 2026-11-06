@@ -16,6 +16,8 @@ FIXTURE_SEQ_LEN = 4
 def no_default_model(monkeypatch, tmp_path):
     """Keep tests independent of any model trained locally in artifacts/."""
     monkeypatch.setenv("MODEL_PATH", str(tmp_path / "no-model.pt"))
+    monkeypatch.delenv("REDIS_URL", raising=False)  # no live features unless a test adds them
+    monkeypatch.delenv("FEATURE_MAX_AGE_MINUTES", raising=False)
 
 
 @pytest.fixture

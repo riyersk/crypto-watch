@@ -14,6 +14,7 @@ def test_health_returns_ok_with_versions():
         "status": "ok",
         "app_version": __version__,
         "model_version": None,
+        "features": {"status": "not_configured", "bar_time": None, "age_seconds": None},
     }
 
 
