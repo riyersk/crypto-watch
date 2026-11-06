@@ -32,10 +32,7 @@ class RawSeries:
 
     def directory(self, root: Path) -> Path:
         return (
-            root
-            / f"source={self.source}"
-            / f"granularity={self.granularity}"
-            / f"coin={self.coin}"
+            root / f"source={self.source}" / f"granularity={self.granularity}" / f"coin={self.coin}"
         )
 
     def partition(self, root: Path, day: date) -> Path:
