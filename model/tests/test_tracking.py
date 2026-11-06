@@ -1,3 +1,4 @@
+import json
 import os
 
 import mlflow
@@ -101,6 +102,15 @@ def test_passed_gate_registers_a_version_without_an_alias(trained, tracking_uri)
     assert version.source.endswith("/model")
     assert version.tags["evaluation"] == "passed"
     assert version.aliases == []  # the pipeline moves aliases, not training
+
+
+def test_result_is_saved_next_to_the_model(trained, tracking_uri):
+    tracked = log(trained, tracking_uri, margin=-1.0)
+
+    saved = json.loads((trained[0] / "mlflow.json").read_text())
+    assert saved["run_id"] == tracked.run_id
+    assert saved["model_version"] == tracked.model_version
+    assert saved["gate_passed"] is True
 
 
 def test_registering_can_be_turned_off(trained, tracking_uri):
