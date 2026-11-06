@@ -1,0 +1,15 @@
+[Unit]
+Description=crypto-watch: back up the MLflow databases to S3
+
+[Service]
+Type=oneshot
+User=ubuntu
+# sqlite3 .backup takes a consistent copy while the server keeps running. The
+# bucket is versioned, so every daily upload is kept. mlflow.db holds runs and
+# the registry; auth.db holds users and permissions (passwords are hashed).
+ExecStart=/usr/bin/sqlite3 /var/lib/crypto-watch/mlflow/mlflow.db \
+    ".backup /var/lib/crypto-watch/mlflow/backup/mlflow.db"
+ExecStart=/usr/bin/sqlite3 /var/lib/crypto-watch/mlflow/auth.db \
+    ".backup /var/lib/crypto-watch/mlflow/backup/auth.db"
+ExecStartPost=/snap/bin/aws s3 sync /var/lib/crypto-watch/mlflow/backup \
+    s3://crypto-watch-457663127228/mlflow-backup --only-show-errors

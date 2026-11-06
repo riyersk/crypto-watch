@@ -33,6 +33,10 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check
 
+      # The MLflow server has its own environment (ops/mlflow); keep its lockfile current too.
+      - name: MLflow server lockfile is up to date
+        run: uv lock --check --project ops/mlflow
+
   test:
     name: test
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}

@@ -1,0 +1,15 @@
+# The MLflow tracking server runs from its own environment on the ops
+# instance, separate from the application's dependencies, so the server's
+# pins never constrain the app (and the app image never carries the server).
+[project]
+name = "crypto-watch-mlflow-server"
+version = "0.1.0"
+description = "MLflow tracking server and model registry for crypto-watch"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.43.125",
+    "mlflow[auth]>=3.18.0",
+]
+
+[tool.uv]
+package = false
