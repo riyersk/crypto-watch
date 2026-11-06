@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from feature_store.offline import feature_frame, load_bars, window_ending_at
-from feature_store.tests.helpers import make_bars, write_bars
+from feature_store.offline import feature_frame, hourly_points, load_bars, window_ending_at
+from feature_store.tests.helpers import FIVE_MIN, make_bars, write_bars
 from features.build import FEATURE_COLUMNS, LOOKBACK_BARS, build_features
 from streamer.raw import RawSeries
 
@@ -66,3 +66,47 @@ def test_window_with_a_missing_hour_is_none():
 
     assert window_ending_at(holed, end, length=24) is None
     assert window_ending_at(holed, end, length=4) is not None
+
+
+def test_newest_hours_come_from_on_the_hour_five_minute_points(tmp_path):
+    bars = make_bars()
+    write_bars(tmp_path, bars.iloc[:-3], "2026-02-01T00:00Z")  # hourly series lags 3 hours
+    five_min = make_bars(36, seed=5)  # the last 3 hours at 5-minute intervals
+    five_min.index = pd.date_range(end=bars.index[-1], periods=36, freq="5min")
+    five_min.loc[bars.index[-3:]] = bars.iloc[-3:].to_numpy()  # identical values on the hour
+    write_bars(tmp_path, five_min, "2026-02-01T00:00Z", series=FIVE_MIN)
+
+    loaded = load_bars(tmp_path)
+
+    assert list(loaded.index) == list(bars.index)
+    assert loaded.price.tolist() == pytest.approx(bars.price.tolist())
+
+
+def test_hourly_points_win_over_five_minute_points(tmp_path):
+    bars = make_bars(10)
+    write_bars(tmp_path, bars, "2026-02-01T00:00Z")
+    write_bars(tmp_path, bars.assign(price=bars.price * 3), "2026-02-01T00:00Z", series=FIVE_MIN)
+
+    points = hourly_points(tmp_path)
+
+    assert points.price.tolist() == pytest.approx(bars.price.tolist())
+
+
+def test_five_minute_points_off_the_hour_are_ignored(tmp_path):
+    hours = make_bars(3)
+    write_bars(tmp_path, hours, "2026-02-01T00:00Z", series=FIVE_MIN)
+    off = make_bars(3, seed=9, start="2026-01-01T03:05")
+    write_bars(tmp_path, off, "2026-02-01T00:00Z", series=FIVE_MIN)
+
+    points = hourly_points(tmp_path)
+
+    assert list(points.timestamp) == list(hours.index)
+
+
+def test_five_minute_points_respect_as_of(tmp_path):
+    bars = make_bars(10)
+    write_bars(tmp_path, bars, series=FIVE_MIN)  # each received 5 minutes after its hour
+
+    points = hourly_points(tmp_path, as_of=bars.index[4] + pd.Timedelta("6min"))
+
+    assert points.timestamp.iloc[-1] == bars.index[4]

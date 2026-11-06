@@ -33,7 +33,7 @@ In VS Code, install the recommended extensions when prompted and select `.venv` 
 
 ## Data
 
-All market data lands in an append-only **raw archive** in S3 (`s3://crypto-watch-457663127228/raw/`), partitioned by source, granularity, coin and date. Each row records when it was received, so any past state can be reproduced. A job on the ops instance writes it every 12 hours (see [docs/ops/archive.md](docs/ops/archive.md)); everything else reads it.
+All market data lands in an append-only **raw archive** in S3 (`s3://crypto-watch-457663127228/raw/`), partitioned by source, granularity, coin and date. Each row records when it was received, so any past state can be reproduced. The live streamer on the ops instance updates it every 5 minutes, filling any gaps after an outage, and keeps the online feature store current (see [docs/ops/archive.md](docs/ops/archive.md)); everything else reads it.
 
 ```bash
 aws login --profile crypto-watch                                          # see docs/ops/aws.md

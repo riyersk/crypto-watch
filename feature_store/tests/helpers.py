@@ -8,6 +8,7 @@ import pandas as pd
 from streamer.raw import RawSeries, write_raw
 
 SERIES = RawSeries("coingecko", "1h", "bitcoin")
+FIVE_MIN = RawSeries("coingecko", "5min", "bitcoin")
 
 
 def make_bars(n: int = 300, seed: int = 0, start: str = "2026-01-01T01:00") -> pd.DataFrame:
@@ -19,7 +20,11 @@ def make_bars(n: int = 300, seed: int = 0, start: str = "2026-01-01T01:00") -> p
 
 
 def write_bars(
-    root: Path, bars: pd.DataFrame, received_at: str | None = None, delay: str = "5min"
+    root: Path,
+    bars: pd.DataFrame,
+    received_at: str | None = None,
+    delay: str = "5min",
+    series: RawSeries = SERIES,
 ) -> None:
     """Archive ``bars``: all received at ``received_at``, or each ``delay`` after its hour."""
     received = (
@@ -33,4 +38,4 @@ def write_bars(
             "received_at": received,
         }
     )
-    write_raw(rows, root, SERIES)
+    write_raw(rows, root, series)
