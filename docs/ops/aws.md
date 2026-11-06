@@ -80,18 +80,20 @@ aws sts get-caller-identity --profile crypto-watch
 aws s3 ls s3://BUCKET --profile crypto-watch
 ```
 
-If DVC can't find credentials from the login session (its bundled AWS libraries may predate `aws login`), add a second profile that asks the CLI for them, and point DVC at that one instead:
+DVC reads the login session directly: the project's dev dependencies include `botocore[crt]`, which botocore needs for login credentials.
+
+For tools outside this project whose AWS libraries can't read login sessions, add a profile that asks the CLI for credentials:
 
 ```ini
 # ~/.aws/config
-[profile crypto-watch-dvc]
+[profile crypto-watch-process]
 region = us-east-1
 credential_process = aws configure export-credentials --profile crypto-watch --format process
 ```
 
 ## 5. DVC
 
-The repo's `.dvc/config` points the default remote at `s3://crypto-watch-457663127228/dvc`. Tell DVC which profile to use on your Mac only (this writes to the git-ignored `.dvc/config.local`; use `crypto-watch-dvc` if you needed the fallback above):
+The repo's `.dvc/config` points the default remote at `s3://crypto-watch-457663127228/dvc`. Tell DVC which profile to use on your Mac only (this writes to the git-ignored `.dvc/config.local`):
 
 ```bash
 uv run dvc remote modify --local s3 profile crypto-watch
