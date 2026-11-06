@@ -33,21 +33,21 @@ In VS Code, install the recommended extensions when prompted and select `.venv` 
 
 ## Data
 
-Historical prices come from the free CoinGecko Demo API. Put your key in `.env` (copy `.env.example`), then:
+All market data lands in an append-only **raw archive** in S3 (`s3://crypto-watch-457663127228/raw/`), partitioned by source, granularity, coin and date. Each row records when it was received, so any past state can be reproduced. A job on the ops instance writes it every 12 hours (see [docs/ops/archive.md](docs/ops/archive.md)); everything else reads it.
 
 ```bash
-uv run --env-file .env python -m streamer.backfill   # 90 days of hourly bitcoin data → data/raw/
+aws login --profile crypto-watch                                          # see docs/ops/aws.md
+aws s3 sync s3://crypto-watch-457663127228/raw data/raw --profile crypto-watch
 ```
 
-A separate job archives 5-minute and hourly data every 12 hours on the ops instance, since CoinGecko only serves 5-minute granularity for the most recent day and hourly granularity for the last 90 days. See [docs/ops/archive.md](docs/ops/archive.md).
-
-Data files are versioned with [DVC](https://dvc.org/), not Git: Git tracks the small `*.dvc` pointer files and the data lives in S3. After `aws login --profile crypto-watch` (see [docs/ops/aws.md](docs/ops/aws.md)), `uv run dvc pull` fetches it and `uv run dvc push` uploads new versions. CI checks that every tracked file is in S3.
+The original 90-day backfill (`data/raw/bitcoin_hourly_90d.parquet`) is also versioned with [DVC](https://dvc.org/): `uv run dvc pull` fetches it, and CI checks that every DVC-tracked file is in S3. To refetch it from CoinGecko, put your key in `.env` (copy `.env.example`) and run `uv run --env-file .env python -m streamer.backfill`.
 
 ## Training (CPU)
 
 ```bash
-uv run python -m model.dataset   # dataset size and class balance
+uv run python -m model.dataset   # dataset size and class balance (hourly data in the raw archive)
 uv run python -m model.train     # train, compare with baselines, save to artifacts/
+uv run python -m model.train --as-of 2026-11-05T00:00Z   # only data received by then (reproducible)
 ```
 
 `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
