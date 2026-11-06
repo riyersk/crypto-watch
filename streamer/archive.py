@@ -2,64 +2,53 @@
 
 CoinGecko serves 5-minute granularity only for the most recent day and hourly
 granularity only for the last 90 days. Each run fetches the latest window of
-each and merges it into one Parquet file per UTC date:
-
-    <archive-dir>/<granularity>/<coin>/<YYYY-MM-DD>.parquet
-
-Runs overlap safely: rows are deduplicated by timestamp.
+each and merges it into the raw archive (see ``streamer.raw``), stamping every
+row with when it was received. Overlapping runs add nothing but new revisions.
 
 Usage:
     uv run --env-file .env python -m streamer.archive --coin bitcoin
 """
 
 import argparse
-import os
 from pathlib import Path
 
 import pandas as pd
 
 from streamer.coingecko import fetch_market_chart, market_chart_to_frame, read_api_key
+from streamer.raw import RawSeries, write_raw
 
-DEFAULT_ARCHIVE_DIR = Path("data/archive")
+SOURCE = "coingecko"
+DEFAULT_ROOT = Path("data/raw")
 # Days to request per granularity. CoinGecko picks the granularity from the
 # window: exactly 1 day returns 5-minute points, 2-90 days return hourly ones.
 GRANULARITY_DAYS = {"5min": 1, "1h": 2}
 
 
-def write_daily_partitions(frame: pd.DataFrame, coin_dir: Path) -> list[Path]:
-    """Merge rows into one Parquet file per UTC date under ``coin_dir``.
+def drop_live_point(frame: pd.DataFrame) -> pd.DataFrame:
+    """Drop the newest point, which CoinGecko reports at the moment of the request.
 
-    Existing files are read and combined with the new rows, so reruns and
-    overlapping windows never duplicate data. Each file is written to a
-    temporary name and then renamed, so a crash can't leave a half-written file.
+    It sits off the regular 5-minute or hourly grid. Runs overlap, so the
+    following run picks the same period up as a regular grid point.
     """
-    coin_dir.mkdir(parents=True, exist_ok=True)
-    written = []
-    for date, day in frame.groupby(frame.timestamp.dt.date):
-        path = coin_dir / f"{date.isoformat()}.parquet"
-        if path.exists():
-            day = pd.concat([pd.read_parquet(path), day], ignore_index=True)
-        day = (
-            day.drop_duplicates(subset="timestamp", keep="last")
-            .sort_values("timestamp")
-            .reset_index(drop=True)
-        )
-        tmp = path.with_suffix(".parquet.tmp")
-        day.to_parquet(tmp, index=False)
-        os.replace(tmp, path)
-        written.append(path)
-    return written
+    return frame.iloc[:-1]
 
 
-def archive_granularity(coin: str, granularity: str, archive_dir: Path, api_key: str) -> list[Path]:
-    """Fetch the latest window for one granularity and merge it into the archive."""
+def archive_granularity(
+    coin: str,
+    granularity: str,
+    root: Path,
+    api_key: str,
+    now: pd.Timestamp | None = None,
+) -> list[Path]:
+    """Fetch the latest window for one granularity and merge it into the raw archive."""
     payload = fetch_market_chart(coin, GRANULARITY_DAYS[granularity], api_key)
-    frame = market_chart_to_frame(payload)
-    paths = write_daily_partitions(frame, archive_dir / granularity / coin)
+    received_at = now if now is not None else pd.Timestamp.now(tz="UTC")
+    frame = drop_live_point(market_chart_to_frame(payload)).assign(received_at=received_at)
+    paths = write_raw(frame, root, RawSeries(SOURCE, granularity, coin))
     print(
         f"{granularity}: archived {len(frame)} points "
         f"({frame.timestamp.min()} to {frame.timestamp.max()}) "
-        f"into {', '.join(p.name for p in paths)}"
+        f"into {', '.join(p.parent.name for p in paths)}"
     )
     return paths
 
@@ -67,7 +56,7 @@ def archive_granularity(coin: str, granularity: str, archive_dir: Path, api_key:
 def main(argv: list[str] | None = None) -> dict[str, list[Path]]:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--coin", default="bitcoin", help="CoinGecko coin id")
-    parser.add_argument("--archive-dir", type=Path, default=DEFAULT_ARCHIVE_DIR)
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="raw archive root")
     parser.add_argument(
         "--granularity",
         choices=sorted(GRANULARITY_DAYS),
@@ -78,7 +67,7 @@ def main(argv: list[str] | None = None) -> dict[str, list[Path]]:
 
     api_key = read_api_key()
     return {
-        granularity: archive_granularity(args.coin, granularity, args.archive_dir, api_key)
+        granularity: archive_granularity(args.coin, granularity, args.root, api_key)
         for granularity in args.granularity or GRANULARITY_DAYS
     }
 
