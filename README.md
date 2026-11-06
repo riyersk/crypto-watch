@@ -101,13 +101,15 @@ uv run python -m model.regression build
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /health` | Status, app version, and the loaded model's content hash (`null` if none) |
-| `POST /predict` | Regime and class probabilities for one window of hourly features |
+| `GET /health` | Status, app version, the loaded model's content hash (`null` if none), and live feature freshness |
+| `POST /predict` | Regime and class probabilities for the latest completed hour (no body), or for a posted window |
 | `GET /metrics` | Prometheus metrics |
 
 The service loads the model from `$MODEL_PATH` (default `artifacts/model.pt`, created by `model.train`). Without a model it still starts, and `/predict` returns 503.
 
-`/predict` takes the last `seq_len` hourly feature rows (24 by default), oldest first, each with the raw values of `return_1h, return_6h, volatility_24h, rsi_14, macd, macd_signal, volume_zscore`:
+**Live predictions.** `POST /predict` with no body reads the latest feature window from Redis (`$REDIS_URL`, written by the streamer) and returns the regime for the hours after `bar_time`, the newest completed hour used. It returns 503 with a reason when Redis isn't configured or reachable, no window is stored, the newest hour closed more than 75 minutes ago (`$FEATURE_MAX_AGE_MINUTES`), or the stored features don't match the model. `/health` shows the same status under `features` (`fresh`, `stale`, `missing`, `unavailable` or `not_configured`).
+
+**Posted windows.** `/predict` also takes the last `seq_len` hourly feature rows (24 by default), oldest first, each with the raw values of `return_1h, return_6h, volatility_24h, rsi_14, macd, macd_signal, volume_zscore`:
 
 ```json
 {"features": [[0.001, 0.004, 0.006, 55.2, 0.0012, 0.0009, 0.4], "... 24 rows ..."]}
