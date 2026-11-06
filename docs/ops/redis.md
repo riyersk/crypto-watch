@@ -42,8 +42,12 @@ All commands run on the ops instance (`ssh crypto-ops`).
    journalctl -u crypto-watch-streamer.service -n 5 --no-pager   # "online store: stored window ending ..."
    sudo systemctl start crypto-watch-streamer.service             # or run one now
    set -a; . /etc/crypto-watch/archive.env; set +a
-   redis-cli -u "$REDIS_URL" --no-auth-warning exists crypto-watch:features:window:bitcoin   # 1
+   PW=${REDIS_URL#redis://:}; PW=${PW%@*}
+   redis-cli --no-auth-warning -a "$PW" exists crypto-watch:features:window:bitcoin   # 1
+   unset PW
    ```
+
+   (`redis-cli -u` with a URL that has no username fails with WRONGPASS on some versions, so the password is passed with `-a`. The Python client reads the URL correctly.)
 
 ## Access from staging and production (Week 3)
 
