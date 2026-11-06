@@ -1,6 +1,15 @@
-# Raw data archive on the ops instance
+# Raw data archive and live streamer on the ops instance
 
-The archive job (`streamer/archive.py`) runs on the ops instance every 12 hours via a systemd timer. CoinGecko serves 5-minute data only for the last day and hourly data only for the last 90 days, so each run saves the latest 24 hours of 5-minute data and 48 hours of hourly data into the **raw archive**, then copies the archive to S3. Two API calls per run, about 120 per month.
+The live streamer (`streamer/live.py`) runs on the ops instance every 5 minutes via a systemd timer. Each run:
+
+1. Fetches the last day of 5-minute data into the **raw archive** (1 API call). Every fetch overlaps the previous one, so gaps shorter than a day fill themselves.
+2. Fetches hourly data when the archived hourly series is 12 or more hours behind: normally 2 days, twice a day. After a longer outage it asks for enough days to cover the gap in one call, up to the 90 days CoinGecko keeps.
+3. When a new hour has completed, writes the latest feature window to Redis (skipped until `REDIS_URL` is set).
+4. Copies the archive to S3.
+
+That's about 288 calls a day for 5-minute data plus 2 for hourly data, roughly 8,700 a month against the Demo plan's 10,000.
+
+The newest hour comes from the 5-minute series: its point at the top of each hour is identical to CoinGecko's hourly point (see `feature_store.offline.hourly_points`), so features are current within one run of the hour closing. 5-minute data older than a day can't be recovered from CoinGecko; hourly data can, for 90 days.
 
 ## Layout
 
@@ -74,25 +83,27 @@ All commands run on the ops instance (`ssh crypto-ops`). This assumes the instan
 6. **Install and start the timer**
 
    ```bash
-   sudo cp /opt/crypto-watch/ops/systemd/crypto-watch-archive.* /etc/systemd/system/
+   sudo cp /opt/crypto-watch/ops/systemd/crypto-watch-streamer.* /etc/systemd/system/
    sudo systemctl daemon-reload
-   sudo systemctl enable --now crypto-watch-archive.timer
+   sudo systemctl enable --now crypto-watch-streamer.timer
    ```
 
 7. **Run once now and check it worked**
 
    ```bash
-   sudo systemctl start crypto-watch-archive.service
-   journalctl -u crypto-watch-archive.service -n 20 --no-pager
+   sudo systemctl start crypto-watch-streamer.service
+   journalctl -u crypto-watch-streamer.service -n 20 --no-pager
    aws s3 ls s3://crypto-watch-457663127228/raw/ --recursive | tail
    ```
 
-   The log should show about 287 `5min` points and 47 `1h` points (the newest point of each fetch is skipped; see `drop_live_point`).
+   The log should show about 287 `5min` points (the newest point of each fetch is skipped; see `drop_live_point`), and `1h` points only when the hourly series was 12 or more hours behind.
 
 ## Day to day
 
-- **Next scheduled runs:** `systemctl list-timers crypto-watch-archive.timer`
-- **Recent runs:** `journalctl -u crypto-watch-archive.service --since "2 days ago"`
+- **Next scheduled runs:** `systemctl list-timers crypto-watch-streamer.timer`
+- **Recent runs:** `journalctl -u crypto-watch-streamer.service --since "1 hour ago"`
+- **Failed runs:** `systemctl status crypto-watch-streamer.service`; the next run retries, and any gap under a day (5-minute) or 90 days (hourly) is filled automatically.
+- **S3 versions:** each run rewrites today's partition, and the bucket is versioned, so old versions accumulate (roughly 0.5 GB a month). Optionally add a lifecycle rule that expires noncurrent versions after 30 days.
 - **Update the code:** `cd /opt/crypto-watch && git pull`, then reinstall the unit files if `ops/systemd/` changed (step 6)
 
 ## Migrating from the earlier layout
@@ -111,9 +122,25 @@ sudo mkdir -p /var/lib/crypto-watch/raw && sudo chown ubuntu:ubuntu /var/lib/cry
     --root /var/lib/crypto-watch/raw \
     --old-archive /var/lib/crypto-watch/archive \
     --backfill /tmp/bitcoin_hourly_90d.parquet --backfill-received-at 2026-11-04T18:40:00Z
-sudo cp ops/systemd/crypto-watch-archive.* /etc/systemd/system/ && sudo systemctl daemon-reload
-sudo systemctl start crypto-watch-archive.service      # archives and syncs to S3
+sudo cp ops/systemd/crypto-watch-streamer.* /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl start crypto-watch-streamer.service     # archives and syncs to S3
 aws s3 ls s3://crypto-watch-457663127228/raw/ --recursive | head
 ```
 
 Once the S3 listing looks right, the old `/var/lib/crypto-watch/archive` directory can be removed.
+
+## Switching from the 12-hour archive job
+
+Earlier versions ran `crypto-watch-archive` every 12 hours. The streamer replaces it (it archives the same two series), so remove the old units once this code is on `develop`:
+
+```bash
+ssh crypto-ops
+cd /opt/crypto-watch && git pull
+sudo systemctl disable --now crypto-watch-archive.timer
+sudo rm /etc/systemd/system/crypto-watch-archive.service /etc/systemd/system/crypto-watch-archive.timer
+sudo cp ops/systemd/crypto-watch-streamer.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now crypto-watch-streamer.timer
+sudo systemctl start crypto-watch-streamer.service
+journalctl -u crypto-watch-streamer.service -n 20 --no-pager
+```
