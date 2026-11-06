@@ -18,6 +18,8 @@ def no_default_model(monkeypatch, tmp_path):
     monkeypatch.setenv("MODEL_PATH", str(tmp_path / "no-model.pt"))
     monkeypatch.delenv("REDIS_URL", raising=False)  # no live features unless a test adds them
     monkeypatch.delenv("FEATURE_MAX_AGE_MINUTES", raising=False)
+    monkeypatch.delenv("MODEL_URI", raising=False)
+    monkeypatch.setenv("MODEL_CACHE_DIR", str(tmp_path / "model-cache"))
 
 
 @pytest.fixture
