@@ -45,3 +45,6 @@ data/archive/
 
 # Trained models and metrics (tracked in MLflow later, not Git)
 artifacts/
+
+# Raw archive synced from S3 for local development (S3 is the source of truth)
+data/raw/source=*/
