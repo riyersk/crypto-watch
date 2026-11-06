@@ -42,6 +42,21 @@ aws s3 sync s3://crypto-watch-457663127228/raw data/raw --profile crypto-watch
 
 The original 90-day backfill (`data/raw/bitcoin_hourly_90d.parquet`) is also versioned with [DVC](https://dvc.org/): `uv run dvc pull` fetches it, and CI checks that every DVC-tracked file is in S3. To refetch it from CoinGecko, put your key in `.env` (copy `.env.example`) and run `uv run --env-file .env python -m streamer.backfill`.
 
+## Feature store
+
+`feature_store/` gives training and serving the same features from one code path:
+
+- **Offline** (`feature_store.offline`): hourly bars and features computed from the raw archive. With `as_of`, only data received by then is used, so a training set, a backtest or a past online window can be rebuilt exactly. Training loads its data through it.
+- **Online** (`feature_store.online`): Redis holds the latest window of raw feature rows per coin (24 hours × 7 features), with the hour it ends at and when it was written.
+- **Materialize** (`feature_store.materialize`): computes the window ending at the newest completed hour with the offline code and writes it to Redis. If that hour has no full window (for example after an outage), nothing is written, so serving can tell the features are stale.
+
+```bash
+docker run -d --name redis -p 6379:6379 redis:8   # local Redis
+uv run python -m feature_store.materialize --coin bitcoin   # REDIS_URL, default redis://localhost:6379/0
+```
+
+Parity tests (`feature_store/tests/test_parity.py`) check that the window served as of a past hour equals the window training built for that hour. Tests use `fakeredis`, so no Redis server is needed.
+
 ## Training (CPU)
 
 ```bash
@@ -50,7 +65,7 @@ uv run python -m model.train     # train, compare with baselines, save to artifa
 uv run python -m model.train --as-of 2026-11-05T00:00Z   # only data received by then (reproducible)
 ```
 
-`model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
+Without `--as-of`, training pins it to the current time and records it, with the first and last bar used, in `artifacts/model.pt` and `metrics.json`, so any run can be rebuilt with `--as-of`. `model.train` prints test-period macro-F1, per-class precision/recall and a confusion matrix for the LSTM next to two baselines (always "flat", and repeating the last 6 hours' regime). The trained model, feature scaling, configs and metrics are saved to `artifacts/` (not committed).
 
 ## Docker
 

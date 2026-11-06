@@ -9,6 +9,7 @@ dependencies = [
     "pandas>=3.1.1",
     "prometheus-client>=0.26.0",
     "pyarrow>=26.0.1",
+    "redis>=8.1.0",
     "requests>=2.34.2",
     "scikit-learn>=1.9.1",
     "torch>=2.15.0",
@@ -19,6 +20,7 @@ dependencies = [
 dev = [
     "botocore[crt]>=1.43.117",
     "dvc[s3]>=3.67.1",
+    "fakeredis>=2.40.0",
     "httpx2>=2.16.0",
     "pytest>=8.3",
     "pytest-cov>=7.1.0",
@@ -55,7 +57,13 @@ select = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["app/tests", "streamer/tests", "features/tests", "model/tests"]
+testpaths = [
+    "app/tests",
+    "streamer/tests",
+    "features/tests",
+    "feature_store/tests",
+    "model/tests",
+]
 pythonpath = ["."]
 addopts = "-ra"
 markers = [
@@ -63,7 +71,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["app", "features", "model", "streamer"]
+source = ["app", "feature_store", "features", "model", "streamer"]
 omit = ["*/tests/*"]
 branch = true
 

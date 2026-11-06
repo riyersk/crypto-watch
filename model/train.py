@@ -21,7 +21,7 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from features.build import FEATURE_COLUMNS
-from model.dataset import add_data_arguments, bars_from_args, make_dataset
+from model.dataset import add_data_arguments, load_training_data, make_dataset
 from model.evaluate import always_flat, evaluate, persistence
 from model.labels import REGIMES, LabelConfig
 from model.lstm import LSTMConfig, RegimeLSTM
@@ -159,11 +159,17 @@ def train_model(
 
 
 def save_artifact(
-    result: TrainResult, label_config: LabelConfig, config: TrainConfig, output_dir: Path
+    result: TrainResult,
+    label_config: LabelConfig,
+    config: TrainConfig,
+    output_dir: Path,
+    data: dict[str, str] | None = None,
 ) -> Path:
     """Save everything serving needs to reproduce predictions, plus metrics.
 
-    Only plain types are stored, so the file loads with torch.load(weights_only=True).
+    ``data`` records which data the model was trained on (see
+    ``model.dataset.load_training_data``). Only plain types are stored, so the
+    file loads with torch.load(weights_only=True).
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / "model.pt"
@@ -176,11 +182,12 @@ def save_artifact(
             "feature_columns": list(FEATURE_COLUMNS),
             "scaler": result.scaler.to_dict(),
             "metrics": result.metrics,
+            "data": data,
         },
         path,
     )
     (output_dir / "metrics.json").write_text(
-        json.dumps({"metrics": result.metrics, "history": result.history}, indent=2)
+        json.dumps({"data": data, "metrics": result.metrics, "history": result.history}, indent=2)
     )
     return path
 
@@ -225,9 +232,12 @@ def main(argv: list[str] | None = None) -> TrainResult:
         seed=args.seed,
     )
     label_config = LabelConfig()
-    result = train_model(bars_from_args(args), label_config, config)
-    path = save_artifact(result, label_config, config, args.output_dir)
+    bars, data = load_training_data(args)
+    result = train_model(bars, label_config, config)
+    path = save_artifact(result, label_config, config, args.output_dir, data)
 
+    if data["source"] == "raw_archive":
+        print(f"Raw archive as of {data['as_of']} (rebuild with --as-of {data['as_of']})")
     print(summary(result.metrics))
     print(f"\nSaved {path} and {args.output_dir / 'metrics.json'}")
     return result

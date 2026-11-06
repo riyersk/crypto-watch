@@ -147,3 +147,16 @@ def test_no_temporary_files_are_left_behind(tmp_path):
     write_raw(rows([("2026-11-05T10:00", 100, "2026-11-05T10:05")]), tmp_path, SERIES)
 
     assert list(tmp_path.rglob("*.tmp")) == []
+
+
+def test_reads_return_one_time_resolution_whatever_was_written(tmp_path):
+    coarse = rows([("2026-11-05T10:00", 100, "2026-11-05T10:05")])
+    fine = rows([("2026-11-05T11:00", 101, "2026-11-05T11:05")])
+    write_raw(coarse.astype({"timestamp": "datetime64[s, UTC]"}), tmp_path, SERIES)
+    write_raw(fine.astype({"timestamp": "datetime64[ns, UTC]"}), tmp_path, SERIES)
+
+    data = read_raw(tmp_path, SERIES)
+
+    assert str(data.timestamp.dtype) == "datetime64[us, UTC]"
+    assert str(data.received_at.dtype) == "datetime64[us, UTC]"
+    assert read_raw(tmp_path / "empty", SERIES).timestamp.dtype == data.timestamp.dtype

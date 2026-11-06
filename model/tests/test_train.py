@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -82,3 +84,30 @@ def test_main_trains_from_parquet_and_prints_summary(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "macro-F1" in output and "always_flat" in output and "persistence" in output
     assert (tmp_path / "out" / "model.pt").exists()
+
+
+def test_main_records_the_data_it_trained_on(tmp_path, capsys):
+    from streamer.raw import RawSeries, write_raw
+
+    bars = make_bars()
+    rows = pd.DataFrame(
+        {
+            "timestamp": bars.index,
+            "price": bars.price.to_numpy(),
+            "volume": bars.volume.to_numpy(),
+            "received_at": pd.Timestamp("2026-02-01T00:00Z"),
+        }
+    )
+    write_raw(rows, tmp_path / "raw", RawSeries("coingecko", "1h", "bitcoin"))
+    out = tmp_path / "out"
+
+    train.main(
+        ["--raw-root", str(tmp_path / "raw"), "--output-dir", str(out), "--max-epochs", "1"]
+        + ["--seq-len", "12", "--hidden-size", "4"]
+    )
+
+    data = torch.load(out / "model.pt", weights_only=True)["data"]
+    assert data["source"] == "raw_archive"
+    assert data["first_bar"] == bars.index[0].isoformat()
+    assert json.loads((out / "metrics.json").read_text())["data"] == data
+    assert f"--as-of {data['as_of']}" in capsys.readouterr().out

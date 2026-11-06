@@ -125,3 +125,47 @@ def test_main_reads_the_raw_archive_by_default(tmp_path, capsys):
 def test_as_of_requires_a_timezone(tmp_path):
     with pytest.raises(SystemExit):
         dataset.main(["--raw-root", str(tmp_path), "--as-of", "2026-02-01T00:00"])
+
+
+def data_args(argv: list[str]):
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    dataset.add_data_arguments(parser)
+    return parser.parse_args(argv)
+
+
+def test_training_data_pins_as_of_to_now_when_not_given(tmp_path):
+    bars = make_bars(50)
+    write_hourly_raw(tmp_path, bars, "2026-02-01T00:00Z")
+    now = pd.Timestamp("2026-02-10T12:34:56.789Z")
+
+    loaded, record = dataset.load_training_data(data_args(["--raw-root", str(tmp_path)]), now=now)
+
+    assert record["source"] == "raw_archive"
+    assert record["as_of"] == "2026-02-10T12:34:56+00:00"
+    assert record["first_bar"] == bars.index[0].isoformat()
+    assert record["last_bar"] == bars.index[-1].isoformat()
+    # The recorded as_of rebuilds the same bars, even after newer data arrives.
+    write_hourly_raw(tmp_path, bars.assign(price=bars.price * 2), "2026-03-01T00:00Z")
+    again, _ = dataset.load_training_data(
+        data_args(["--raw-root", str(tmp_path), "--as-of", record["as_of"]])
+    )
+    pd.testing.assert_frame_equal(again, loaded)
+
+
+def test_training_data_from_a_file_records_its_path(tmp_path):
+    bars = make_bars(50)
+    path = tmp_path / "raw.parquet"
+    pd.DataFrame(
+        {"timestamp": bars.index, "price": bars.price.to_numpy(), "volume": bars.volume.to_numpy()}
+    ).to_parquet(path, index=False)
+
+    _, record = dataset.load_training_data(data_args(["--data", str(path)]))
+
+    assert record == {
+        "source": "file",
+        "path": str(path),
+        "first_bar": bars.index[0].isoformat(),
+        "last_bar": bars.index[-1].isoformat(),
+    }

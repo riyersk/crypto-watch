@@ -10,14 +10,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from feature_store.offline import load_bars as load_archive_bars
 from features.bars import to_hourly_bars
 from features.build import FEATURE_COLUMNS, build_features
 from model.labels import LabelConfig, class_balance, make_labels
-from streamer.raw import RawSeries, read_raw
 
 DEFAULT_DATA = Path("data/raw/bitcoin_hourly_90d.parquet")
 DEFAULT_RAW_ROOT = Path("data/raw")
-TRAINING_SOURCE, TRAINING_GRANULARITY = "coingecko", "1h"
 
 
 def make_dataset(
@@ -45,16 +44,10 @@ def load_raw_bars(
     """Hourly bars from the raw archive, using only data received by ``as_of``.
 
     Without ``as_of``, everything in the archive is used. With it, the result
-    is reproducible: later fetches and revisions can't change it.
+    is reproducible: later fetches and revisions can't change it. Reads through
+    the feature store, so training and serving load data the same way.
     """
-    series = RawSeries(TRAINING_SOURCE, TRAINING_GRANULARITY, coin)
-    raw = read_raw(root, series, as_of=as_of)
-    if raw.empty:
-        raise ValueError(
-            f"No {TRAINING_GRANULARITY} {coin} data under {root}. Sync the raw archive from S3 "
-            "first (see README)."
-        )
-    return to_hourly_bars(raw[["timestamp", "price", "volume"]], as_of=as_of)
+    return load_archive_bars(root, coin, as_of)
 
 
 def utc_timestamp(value: str) -> pd.Timestamp:
@@ -78,6 +71,33 @@ def bars_from_args(args: argparse.Namespace) -> pd.DataFrame:
     if args.data is not None:
         return load_bars(args.data)
     return load_raw_bars(args.raw_root, as_of=args.as_of)
+
+
+def load_training_data(
+    args: argparse.Namespace, now: pd.Timestamp | None = None
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Bars for training plus a record of exactly which data they came from.
+
+    Reading the raw archive without ``--as-of`` pins ``as_of`` to ``now``, so
+    the run can be rebuilt later: data received afterwards (new hours,
+    revisions, imported history) never changes what an ``as_of`` read returns.
+    The record also holds the first bar, where the exponential averages behind
+    MACD and RSI started; serving must start from the same bar to match.
+    """
+    if args.data is not None:
+        bars = load_bars(args.data)
+        record = {"source": "file", "path": str(args.data)}
+    else:
+        as_of = args.as_of if args.as_of is not None else (now or pd.Timestamp.now(tz="UTC"))
+        as_of = as_of.floor("s")
+        bars = load_raw_bars(args.raw_root, as_of=as_of)
+        record = {
+            "source": "raw_archive",
+            "raw_root": str(args.raw_root),
+            "as_of": as_of.isoformat(),
+        }
+    record |= {"first_bar": bars.index[0].isoformat(), "last_bar": bars.index[-1].isoformat()}
+    return bars, record
 
 
 def main(argv: list[str] | None = None) -> pd.DataFrame:
