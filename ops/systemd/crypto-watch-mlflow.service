@@ -22,7 +22,10 @@ ExecStart=/home/ubuntu/.local/bin/uv run --frozen mlflow server \
     --backend-store-uri sqlite:////var/lib/crypto-watch/mlflow/mlflow.db \
     --artifacts-destination s3://crypto-watch-457663127228/mlflow \
     --serve-artifacts \
-    --host 0.0.0.0 --port 5000
+    --host 0.0.0.0 --port 5000 \
+    --workers 1
+# One worker is plenty for a handful of clients; MLflow's default of 4 Python
+# processes takes memory the CI runner on this instance needs.
 Restart=on-failure
 RestartSec=5
 
