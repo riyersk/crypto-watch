@@ -39,18 +39,37 @@ Every outcome is recorded on the model version as tags (`evaluation`, `ks_test`,
 
 ## After staging
 
-Moving `production` follows the staging checks (health check and shadow test, Week 3). Until those exist, promote by hand once you're satisfied with the staging version:
+Moving `production` follows the staging checks (health check and shadow test, Week 3). Until those exist, promote by hand with `model.promote` once you're satisfied with the staging version. It runs on your Mac and talks to MLflow on the ops instance through an SSH tunnel, using the `pipeline` account (its password is in your password manager, from the MLflow setup).
 
-```bash
-# with the SSH tunnel open and the admin or pipeline account
-MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline MLFLOW_TRACKING_PASSWORD=... \
-  uv run python -c "
-from mlflow import MlflowClient
-c = MlflowClient(); v = c.get_registered_model('crypto-watch-regime').aliases['staging']
-c.set_registered_model_alias('crypto-watch-regime', 'production', v); print('production ->', v)"
-```
+1. **Terminal 1: open the tunnel** and leave it running. It prints nothing; `Ctrl-C` closes it when you're done.
 
-Rolling back is the same command with an older version number in place of `v`.
+   ```bash
+   ssh -N -L 5001:127.0.0.1:5000 crypto-ops
+   ```
+
+2. **Terminal 2: point MLflow at the tunnel and log in.** `read -s` reads the password without showing it or saving it in your shell history; paste it and press Enter.
+
+   ```bash
+   cd ~/Documents/Courses/NCSU/csc519-devops/crypto-watch
+   export MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline
+   read -s MLFLOW_TRACKING_PASSWORD && export MLFLOW_TRACKING_PASSWORD
+   ```
+
+3. **Promote** (still in terminal 2):
+
+   ```bash
+   uv run python -m model.promote                # production -> the staging version
+   ```
+
+   It prints the change, e.g. `production: version 3 -> version 4`, and the command to roll back. To serve a specific version instead, for example to roll back:
+
+   ```bash
+   uv run python -m model.promote --version 3
+   ```
+
+The variables last until you close terminal 2. Services that load `models:/crypto-watch-regime@production` pick up the new version when they next start (or reload, Week 3).
+
+**Testing the KS path.** The first pipeline run skips the KS test because there's no production model. To see a real comparison, promote that first version with step 3, then run the pipeline again: `gh workflow run ct-model.yml --field device=cpu`.
 
 ## Choosing the threshold
 
