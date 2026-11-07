@@ -49,10 +49,10 @@
 
   <!-- ===== Model pipeline (x=900) ===== -->
   <rect class="node" x="790" y="82"  width="220" height="56" rx="6"/><text class="t" x="900" y="107">Retrain Trigger</text><text class="t" x="900" y="123">cron / drift / manual</text>
-  <rect class="node" x="790" y="170" width="220" height="56" rx="6"/><text class="t" x="900" y="203">Feast: Build Training Set</text>
-  <rect class="node" x="790" y="258" width="220" height="56" rx="6"/><text class="t" x="900" y="283">GPU Train</text><text class="t" x="900" y="299">PyTorch LSTM / CML</text>
-  <rect class="node" x="790" y="346" width="220" height="56" rx="6"/><text class="t" x="900" y="379">Model Evaluation</text>
-  <rect class="node" x="790" y="434" width="220" height="56" rx="6"/><text class="t" x="900" y="459">MLflow Registry</text><text class="t" x="900" y="475">→ Staging</text>
+  <rect class="node" x="790" y="170" width="220" height="56" rx="6"/><text class="t" x="900" y="195">Build Training Set</text><text class="t" x="900" y="211">raw archive, as of now</text>
+  <rect class="node" x="790" y="258" width="220" height="56" rx="6"/><text class="t" x="900" y="283">Train (GPU or CPU)</text><text class="t" x="900" y="299">PyTorch LSTM → MLflow</text>
+  <rect class="node" x="790" y="346" width="220" height="56" rx="6"/><text class="t" x="900" y="371">Evaluation Gate</text><text class="t" x="900" y="387">beat every baseline</text>
+  <rect class="node" x="790" y="434" width="220" height="56" rx="6"/><text class="t" x="900" y="459">MLflow Registry</text><text class="t" x="900" y="475">register candidate</text>
   <rect class="blk" x="1060" y="352" width="160" height="44" rx="6"/><text class="blkt" x="1140" y="379">✕ Blocked</text>
 
   <line class="edge" x1="900" y1="138" x2="900" y2="170"/>
@@ -81,7 +81,7 @@
   <line class="edge" x1="490" y1="810" x2="560" y2="810"/>
   <text class="lbl" x="525" y="803" text-anchor="middle">fail</text>
 
-  <rect class="node" x="790" y="694" width="220" height="56" rx="6"/><text class="t" x="900" y="727">Model: Deploy to Staging</text>
+  <rect class="node" x="790" y="694" width="220" height="56" rx="6"/><text class="t" x="900" y="719">Model: Deploy to Staging</text><text class="t" x="900" y="735">move staging alias</text>
   <rect class="node" x="790" y="782" width="220" height="56" rx="6"/><text class="t" x="900" y="807">Model Health Check</text><text class="t" x="900" y="823">+ Shadow Test</text>
   <rect class="blk" x="1060" y="788" width="160" height="44" rx="6"/><text class="blkt" x="1140" y="815">✕ Blocked</text>
   <line class="edge" x1="900" y1="750" x2="900" y2="782"/>
@@ -113,7 +113,7 @@
 
   <!-- ===== Shared feature store ===== -->
   <rect x="1290" y="832" width="180" height="450" rx="8" fill="#e0f2f1" stroke="#00897B" stroke-width="2"/>
-  <text class="t" x="1380" y="1062" font-weight="bold" fill="#00695C">Feast Feature Store</text>
+  <text class="t" x="1380" y="1050" font-weight="bold" fill="#00695C">Feature Store</text><text class="t" x="1380" y="1068" fill="#00695C">raw archive (S3)</text><text class="t" x="1380" y="1084" fill="#00695C">+ Redis</text>
   <line class="edge" x1="1290" y1="852" x2="1240" y2="852"/>
   <line class="edge" x1="1290" y1="1262" x2="1240" y2="1262"/>
   <text class="lbl" x="1265" y="845" text-anchor="middle">features</text>
