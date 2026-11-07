@@ -1,6 +1,6 @@
 # GPU training
 
-`.github/workflows/train-gpu.yml` trains the model on an on-demand **g4dn.xlarge** (one NVIDIA T4) and logs the run to MLflow. Nothing runs between trainings, so the GPU costs only while a run is active: about $0.53/hour on demand, a few tens of cents per run.
+`.github/workflows/train.yml` with `device: gpu` (the default) trains the model on an on-demand **g4dn.xlarge** (one NVIDIA T4) and logs the run to MLflow. Nothing runs between trainings, so the GPU costs only while a run is active: about $0.53/hour on demand, a few tens of cents per run.
 
 ```
 launch (ops runner)          train (GPU instance)                 terminate (ops runner)
@@ -135,10 +135,14 @@ export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
 ## Running it
 
 ```bash
-gh workflow run train-gpu.yml               # or --field register=false to log without registering
+gh workflow run train.yml                       # on the GPU
+gh workflow run train.yml --field device=cpu    # on the ops runner: no launch, about a minute
+gh workflow run train.yml --field register=false   # log to MLflow without registering
 gh run watch
 ```
 
-The run's summary page shows the results table, the evaluation gate and a link to the MLflow run (open the SSH tunnel first). The retraining pipeline (#41) calls this workflow.
+The run's summary page shows the results table, the evaluation gate and a link to the MLflow run (open the SSH tunnel first). The retraining pipeline (`ct-model.yml`, see [retraining.md](retraining.md)) calls this workflow.
+
+**GPU or CPU.** For today's model the CPU path is faster end to end (no 8–10 minutes of boot and install) and free; the GPU path exists for when models grow (see above). Scheduled retraining uses the GPU so that path stays exercised; a failed GPU launch fails the run visibly rather than quietly falling back to CPU, and you can rerun on CPU by hand.
 
 To check nothing is left running (with `AWS_PROFILE` and `AWS_DEFAULT_REGION` set as above): `aws ec2 describe-instances --filters Name=tag:Purpose,Values=gpu-training Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].InstanceId'` should print `[]`.
