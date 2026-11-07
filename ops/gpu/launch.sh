@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launch an EC2 GPU instance that registers itself as a one-job GitHub Actions
-# runner, then terminates. Run from the launch job in .github/workflows/train-gpu.yml.
+# runner, then terminates. Run from the launch job in .github/workflows/train.yml.
 #
 # Required environment: GITHUB_REPOSITORY, GITHUB_OUTPUT, RUNNER_ADMIN_TOKEN
 # (fine-grained token with Administration: write on this repo), RUN_LABEL (the

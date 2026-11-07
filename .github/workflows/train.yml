@@ -1,18 +1,28 @@
-name: train-gpu
+name: train
 
-# Train the model on an on-demand EC2 GPU instance and log the run to MLflow.
-# The instance registers itself as a runner for this one job and terminates
-# afterwards. Setup: docs/ops/gpu.md.
+# Train the model and log the run to MLflow, on either:
+#   gpu: an on-demand EC2 GPU instance that registers itself as a runner for
+#        this one job and is terminated afterwards (setup: docs/ops/gpu.md)
+#   cpu: the ops runner, with no instance to launch (faster for today's model)
+# Called by the retraining pipeline (ct-model.yml), or run by hand.
 
 on:
   workflow_dispatch:
     inputs:
+      device:
+        description: Where to train
+        type: choice
+        options: [gpu, cpu]
+        default: gpu
       register:
         description: Register the model if it passes the evaluation gate
         type: boolean
         default: true
   workflow_call:
     inputs:
+      device:
+        type: string
+        default: gpu
       register:
         type: boolean
         default: true
@@ -21,9 +31,9 @@ on:
         description: Registered model version, or empty if nothing was registered
         value: ${{ jobs.train.outputs.model-version }}
 
-# One GPU instance at a time (the account's GPU quota fits one g4dn.xlarge).
+# One training run at a time (the account's GPU quota fits one g4dn.xlarge).
 concurrency:
-  group: train-gpu
+  group: train
   cancel-in-progress: false
 
 permissions:
@@ -35,6 +45,7 @@ env:
 jobs:
   launch:
     name: launch GPU runner
+    if: inputs.device == 'gpu'
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     # Up to 15 minutes waiting for GPU quota or capacity, then up to 15 for the runner to boot.
     timeout-minutes: 35
@@ -57,31 +68,42 @@ jobs:
         run: ops/gpu/launch.sh
 
   train:
-    name: train on GPU
+    name: train on ${{ inputs.device }}
     needs: launch
-    runs-on: ${{ needs.launch.outputs.label }}
-    # Boot (~5 min) + install (~5 min) + training; the instance itself is capped at 2 hours.
+    # Runs after a successful launch (gpu) or with no launch at all (cpu).
+    if: >-
+      !cancelled() && (needs.launch.result == 'success' ||
+      (inputs.device == 'cpu' && needs.launch.result == 'skipped'))
+    runs-on: ${{ inputs.device == 'gpu' && needs.launch.outputs.label || (vars.CI_RUNNER || 'self-hosted') }}
+    # GPU: boot (~5 min) + install (~5 min) + training; the instance itself is capped at 2 hours.
     timeout-minutes: 100
     outputs:
       model-version: ${{ steps.result.outputs.model-version }}
     env:
-      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
+      # The GPU instance reaches MLflow over the VPC; the ops runner is on the same machine.
+      MLFLOW_TRACKING_URI: ${{ inputs.device == 'gpu' && vars.MLFLOW_PRIVATE_URI || 'http://127.0.0.1:5000' }}
       MLFLOW_TRACKING_USERNAME: pipeline
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
       # Optional: force a specific PyTorch CUDA wheel index (e.g. .../whl/cu130).
-      # By default uv picks the CUDA build that matches the instance's driver.
       TORCH_CUDA_INDEX: ${{ vars.TORCH_CUDA_INDEX }}
     steps:
       - uses: actions/checkout@v6
 
       - uses: astral-sh/setup-uv@v7
+        with:
+          # The ops runner keeps its cache between runs; a GPU instance lives for one job.
+          enable-cache: ${{ inputs.device == 'cpu' }}
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
 
       - name: GPU is visible
+        if: inputs.device == 'gpu'
         run: nvidia-smi
 
-      - name: Install dependencies with CUDA PyTorch
+      - name: Switch to CUDA PyTorch
+        if: inputs.device == 'gpu'
         run: |
-          uv sync --locked --no-group dev
           version=$(uv run --no-sync python -c 'import torch; print(torch.__version__.split("+")[0])')
           # Each PyTorch release is built for only a few CUDA versions. Try uv's
           # driver-based pick first, then recent CUDA builds, newest first.
@@ -105,6 +127,7 @@ jobs:
           exit 1
 
       - name: PyTorch sees the GPU
+        if: inputs.device == 'gpu'
         run: |
           uv run --no-sync python -c '
           import torch
@@ -116,7 +139,10 @@ jobs:
         run: aws s3 sync s3://crypto-watch-457663127228/raw data/raw --only-show-errors
 
       - name: Train
-        run: uv run --no-sync python -m model.train --device cuda ${{ !inputs.register && '--no-register' || '' }}
+        run: >-
+          uv run --no-sync python -m model.train
+          --device ${{ inputs.device == 'gpu' && 'cuda' || 'cpu' }}
+          ${{ !inputs.register && '--no-register' || '' }}
 
       - name: Training summary
         if: always()
