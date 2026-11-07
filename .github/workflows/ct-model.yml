@@ -48,7 +48,8 @@ jobs:
     timeout-minutes: 20
     env:
       AWS_DEFAULT_REGION: us-east-1
-      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+      # The CI runner reaches MLflow on the ops instance over the VPC.
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
       MLFLOW_TRACKING_USERNAME: pipeline
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
       CANDIDATE: ${{ needs.train.outputs.model-version }}

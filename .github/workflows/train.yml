@@ -3,7 +3,7 @@ name: train
 # Train the model and log the run to MLflow, on either:
 #   gpu: an on-demand EC2 GPU instance that registers itself as a runner for
 #        this one job and is terminated afterwards (setup: docs/ops/gpu.md)
-#   cpu: the ops runner, with no instance to launch (faster for today's model)
+#   cpu: the CI runner, with no instance to launch (faster for today's model)
 # Called by the retraining pipeline (ct-model.yml), or run by hand.
 
 on:
@@ -80,8 +80,8 @@ jobs:
     outputs:
       model-version: ${{ steps.result.outputs.model-version }}
     env:
-      # The GPU instance reaches MLflow over the VPC; the ops runner is on the same machine.
-      MLFLOW_TRACKING_URI: ${{ inputs.device == 'gpu' && vars.MLFLOW_PRIVATE_URI || 'http://127.0.0.1:5000' }}
+      # Both the GPU instance and the CI runner reach MLflow on the ops instance over the VPC.
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
       MLFLOW_TRACKING_USERNAME: pipeline
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
       # Optional: force a specific PyTorch CUDA wheel index (e.g. .../whl/cu130).
@@ -91,7 +91,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v7
         with:
-          # The ops runner keeps its cache between runs; a GPU instance lives for one job.
+          # The CI runner keeps its cache between runs; a GPU instance lives for one job.
           enable-cache: ${{ inputs.device == 'cpu' }}
 
       - name: Install dependencies
