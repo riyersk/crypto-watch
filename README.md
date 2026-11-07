@@ -77,7 +77,7 @@ MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline \
 
 ## Training in CI and retraining
 
-- `gh workflow run train.yml` trains on an on-demand EC2 GPU (g4dn.xlarge) that registers itself as a one-job runner and terminates afterwards, with a 2-hour hard cap; `--field device=cpu` trains on the ops runner instead. The run is logged to MLflow and the results table appears on the run's summary page. Setup and guardrails: [docs/ops/gpu.md](docs/ops/gpu.md).
+- `gh workflow run train.yml` trains on an on-demand EC2 GPU (g4dn.xlarge) that registers itself as a one-job runner and terminates afterwards, with a 2-hour hard cap; `--field device=cpu` trains on the CI runner instead. The run is logged to MLflow and the results table appears on the run's summary page. Setup and guardrails: [docs/ops/gpu.md](docs/ops/gpu.md).
 - `ct-model.yml` retrains daily, on a drift alert, or by hand: train, evaluation gate, KS test against `production`, then `staging` moves to the new version. See [docs/ops/retraining.md](docs/ops/retraining.md).
 - Locally, `model.train --device cuda` trains on a GPU if PyTorch has one.
 

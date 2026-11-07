@@ -153,7 +153,7 @@ Steps 1–6 are built (`ct-model.yml`, `train.yml`, `model.validate`); 7–8 com
 
 1. **Retrain trigger:** daily at 07:23 UTC, a drift alert (`repository_dispatch` type `drift-detected`), or manual dispatch with a GPU/CPU choice. One run at a time.
 2. **Build training set:** hourly bars and features from the raw archive **as of the run's start**. The run records that `as_of` and its first and last bar, so it can be rebuilt exactly later, whatever data arrives afterwards.
-3. **Train** on an on-demand GPU (scheduled runs) or the ops runner's CPU (faster for today's model). Parameters, metrics, per-epoch history, data lineage, git commit and model file are logged to MLflow.
+3. **Train** on an on-demand GPU (scheduled runs) or the CI runner's CPU (faster for today's model). Parameters, metrics, per-epoch history, data lineage, git commit and model file are logged to MLflow.
 4. **Evaluation gate:** the model must beat **every baseline** (always "flat", and persistence: repeat the last 6 hours' regime) on test macro-F1 over the same time-ordered test period. The current model scores 0.472 against persistence's 0.374. If it passes, it's registered as a new version tagged `evaluation=passed`, with no alias.
 5. **Offline KS test vs. production:** the candidate and the `production` model each predict the last week of hours (168), and for each regime a two-sample KS test compares their predicted-probability distributions. Pass: every statistic below the threshold (0.3 today; see below). The first model has nothing to compare against, so the test is skipped.
 6. **Deploy to staging:** on pass, the `staging` alias moves to the candidate. On failure, aliases don't change and the run is marked blocked. Every outcome is tagged on the model version.

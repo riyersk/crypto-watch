@@ -3,7 +3,7 @@
 `.github/workflows/train.yml` with `device: gpu` (the default) trains the model on an on-demand **g4dn.xlarge** (one NVIDIA T4) and logs the run to MLflow. Nothing runs between trainings, so the GPU costs only while a run is active: about $0.53/hour on demand, a few tens of cents per run.
 
 ```
-launch (ops runner)          train (GPU instance)                 terminate (ops runner)
+launch (CI runner)           train (GPU instance)                 terminate (CI runner)
 ───────────────────          ────────────────────                 ──────────────────────
 one-time runner token   →    nvidia-smi, CUDA PyTorch check   →   terminate the instance
 start g4dn.xlarge            sync raw archive from S3             (runs even if training
@@ -49,10 +49,10 @@ aws login --profile crypto-watch
 export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
 ```
 
-1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`. Point them at a label only the ops runner has, so a GPU runner waiting for its job can never pick up a CI job. The ops runner already has the label `ops` (GitHub → repo Settings → Actions → Runners shows each runner's labels); GPU runners only ever get their own `gpu-<run id>` label.
+1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`, set to the CI runner's own label `ci` (see [ci-runner.md](ci-runner.md)); GPU runners only ever get their own `gpu-<run id>` label, so a GPU runner waiting for its job can never pick up a CI job.
 
    ```bash
-   gh variable set CI_RUNNER --body ops
+   gh variable list | grep CI_RUNNER    # ci
    ```
 
 2. **Look up the ops instance** by its Elastic IP, and its network details and role:
@@ -90,10 +90,10 @@ export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
    aws iam add-role-to-instance-profile --instance-profile-name crypto-watch-gpu --role-name crypto-watch-gpu
    ```
 
-5. **Let the ops instance launch and terminate GPU instances** (an inline policy on its role):
+5. **Let the CI runner launch and terminate GPU instances.** The launcher runs on the CI runner, so its role carries these permissions (an inline policy). If you set up the CI runner with [ci-runner.md](ci-runner.md), this is already done; otherwise:
 
    ```bash
-   aws iam put-role-policy --role-name "$OPS_ROLE" --policy-name gpu-launcher \
+   aws iam put-role-policy --role-name crypto-watch-ci --policy-name gpu-launcher \
      --policy-document file://ops/iam/gpu-launcher-policy.json
    ```
 
@@ -136,7 +136,7 @@ export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
 
 ```bash
 gh workflow run train.yml                       # on the GPU
-gh workflow run train.yml --field device=cpu    # on the ops runner: no launch, about a minute
+gh workflow run train.yml --field device=cpu    # on the CI runner: no launch, about a minute
 gh workflow run train.yml --field register=false   # log to MLflow without registering
 gh run watch
 ```
