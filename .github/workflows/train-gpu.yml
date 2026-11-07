@@ -36,7 +36,8 @@ jobs:
   launch:
     name: launch GPU runner
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
-    timeout-minutes: 10
+    # Up to 15 minutes waiting for GPU quota or capacity, then up to 15 for the runner to boot.
+    timeout-minutes: 35
     outputs:
       instance-id: ${{ steps.launch.outputs.instance-id }}
       label: ${{ steps.label.outputs.label }}
@@ -67,8 +68,9 @@ jobs:
       MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
       MLFLOW_TRACKING_USERNAME: pipeline
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
-      # CUDA build of the locked PyTorch version. Only this job uses it.
-      TORCH_CUDA_INDEX: ${{ vars.TORCH_CUDA_INDEX || 'https://download.pytorch.org/whl/cu128' }}
+      # Optional: force a specific PyTorch CUDA wheel index (e.g. .../whl/cu130).
+      # By default uv picks the CUDA build that matches the instance's driver.
+      TORCH_CUDA_INDEX: ${{ vars.TORCH_CUDA_INDEX }}
     steps:
       - uses: actions/checkout@v6
 
@@ -81,7 +83,26 @@ jobs:
         run: |
           uv sync --locked --no-group dev
           version=$(uv run --no-sync python -c 'import torch; print(torch.__version__.split("+")[0])')
-          uv pip install --reinstall-package torch "torch==$version" --index-url "$TORCH_CUDA_INDEX"
+          # Each PyTorch release is built for only a few CUDA versions. Try uv's
+          # driver-based pick first, then recent CUDA builds, newest first.
+          if [ -n "$TORCH_CUDA_INDEX" ]; then
+            candidates=("--index-url $TORCH_CUDA_INDEX")
+          else
+            candidates=("--torch-backend auto")
+            for cuda in cu132 cu131 cu130 cu129 cu128 cu126; do
+              candidates+=("--index-url https://download.pytorch.org/whl/$cuda")
+            done
+          fi
+          for candidate in "${candidates[@]}"; do
+            # shellcheck disable=SC2086  # split the option and its value
+            if uv pip install --reinstall-package torch "torch==$version" $candidate; then
+              echo "Installed CUDA PyTorch $version with: $candidate"
+              exit 0
+            fi
+            echo "::warning::No CUDA build of torch $version with: $candidate"
+          done
+          echo "::error::No CUDA build of torch $version found"
+          exit 1
 
       - name: PyTorch sees the GPU
         run: |

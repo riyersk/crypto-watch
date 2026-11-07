@@ -35,7 +35,7 @@ user_data=$(
 )
 tags="{Key=Project,Value=crypto-watch},{Key=Purpose,Value=gpu-training}"
 
-instance_id=$(
+launch() {
   aws ec2 run-instances \
     --image-id "$ami" \
     --instance-type "$INSTANCE_TYPE" \
@@ -49,7 +49,31 @@ instance_id=$(
     "ResourceType=volume,Tags=[$tags]" \
     --user-data "$user_data" \
     --query 'Instances[0].InstanceId' --output text
-)
+}
+
+# A previous run's instance counts against the GPU vCPU quota until it has fully
+# terminated (a few minutes after the terminate call), and AWS sometimes has no
+# g4dn capacity for a while. Retry those two errors; fail on anything else.
+deadline=$((SECONDS + ${GPU_CAPACITY_WAIT_MINUTES:-15} * 60))
+while true; do
+  if instance_id=$(launch 2>launch-error.txt); then
+    break
+  fi
+  cat launch-error.txt >&2
+  if ! grep -qE "VcpuLimitExceeded|InsufficientInstanceCapacity" launch-error.txt; then
+    exit 1
+  fi
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    echo "::error::Still no GPU capacity or quota after waiting; is another GPU instance running?"
+    aws ec2 describe-instances --filters Name=tag:Purpose,Values=gpu-training \
+      Name=instance-state-name,Values=pending,running,shutting-down,stopping \
+      --query 'Reservations[].Instances[].[InstanceId, State.Name]' --output text >&2
+    exit 1
+  fi
+  echo "GPU quota or capacity not available yet; retrying in 30 seconds"
+  sleep 30
+done
+rm -f launch-error.txt
 echo "Launched $INSTANCE_TYPE $instance_id ($ami) for runner $RUN_LABEL"
 echo "instance-id=$instance_id" >>"$GITHUB_OUTPUT"
 
