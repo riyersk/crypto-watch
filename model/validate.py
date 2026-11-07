@@ -83,6 +83,8 @@ def shared_windows(features: pd.DataFrame, models: list[Predictor], hours: int) 
         {end: window_ending_at(features, end, model.seq_len) for end in ends} for model in models
     ]
     usable = [end for end in ends if all(w[end] is not None for w in per_model)]
+    if not usable:
+        return [np.empty((0, *model.input_shape)) for model in models]
     return [np.stack([w[end] for end in usable]) for w in per_model]
 
 
