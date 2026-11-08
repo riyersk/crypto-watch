@@ -1,0 +1,279 @@
+"""Checks the model pipeline (cd-model.yml) runs on the hosts, inside the app's image.
+
+Running here means each check uses the serving code, the hosts' MLflow and
+Redis access, and the image's dependencies, with nothing opened to CI.
+
+    python -m app.checks health --model-uri models:/crypto-watch-regime@staging --expect-version 7
+    python -m app.checks evaluate --challenger crypto-watch-regime/7 --hours 72
+    python -m app.checks decide --challenger crypto-watch-regime/7
+
+Each prints one JSON object on stdout (logs go to stderr). ``health`` exits 1
+when a check fails; ``evaluate`` reports ``waiting``, ``passed`` or ``failed``
+in its output and exits 0; ``decide`` deletes the challenger's shadow records.
+"""
+
+import argparse
+import json
+import logging
+import resource
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+from app.live import LiveFeaturesError, coin_from_env, model_input, store_from_env
+from app.models import LoadedModel, ModelLoadError, ModelSource
+from app.shadow import ShadowRecord, ShadowStore
+from feature_store.online import OnlineWindow
+from model.labels import REGIMES
+
+DEFAULT_RUNS = 50
+DEFAULT_P99_MS = 200.0  # the latency SLO (docs/project_proposal.md)
+DEFAULT_MAX_MEMORY_MB = 600.0  # the container's limit is 768 MB
+DEFAULT_SHADOW_HOURS = 72
+DEFAULT_MAX_SHARE = 0.9
+# Looser than the offline KS gate (0.3): 72 hourly pairs are a much smaller sample.
+DEFAULT_MAX_KS = 0.5
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    passed: bool
+    detail: str
+
+
+def outcome(checks: list[Check]) -> str:
+    return "passed" if all(c.passed for c in checks) else "failed"
+
+
+def peak_memory_mb() -> float:
+    """Peak resident memory of this process (ru_maxrss is in KB on Linux)."""
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+
+
+def ks_statistic(a: np.ndarray, b: np.ndarray) -> float:
+    """Two-sample Kolmogorov-Smirnov statistic: the largest gap between the two ECDFs."""
+    a, b = np.sort(a), np.sort(b)
+    points = np.concatenate([a, b])
+    cdf_a = np.searchsorted(a, points, side="right") / len(a)
+    cdf_b = np.searchsorted(b, points, side="right") / len(b)
+    return float(np.max(np.abs(cdf_a - cdf_b)))
+
+
+# ---- Model health check -------------------------------------------------------
+
+
+def health(
+    loaded: LoadedModel,
+    window: OnlineWindow | None,
+    expect_version: str | None = None,
+    runs: int = DEFAULT_RUNS,
+    max_p99_ms: float = DEFAULT_P99_MS,
+    max_memory_mb: float = DEFAULT_MAX_MEMORY_MB,
+    memory: Callable[[], float] = peak_memory_mb,
+) -> list[Check]:
+    """Checks on a model that loaded and passed the load-time sanity check.
+
+    Loading already proved the artifact loads and returns finite probabilities
+    summing to 1 on windows around its training data (``app.models``).
+    """
+    predictor = loaded.predictor
+    name = loaded.registry_version or loaded.source
+    checks = [Check("loads", True, f"{name}, sanity check passed")]
+    if expect_version is not None:
+        actual = (loaded.registry_version or "").rpartition("/")[2]
+        detail = f"expected {expect_version}, loaded {actual}"
+        checks.append(Check("version", actual == expect_version, detail))
+
+    if window is None:
+        checks.append(Check("schema", False, "No live window in the online store to check against"))
+        return checks + [Check("memory", *memory_check(memory(), max_memory_mb))]
+    try:
+        x = model_input(window, predictor)
+    except LiveFeaturesError as err:
+        checks.append(Check("schema", False, str(err)))
+        return checks + [Check("memory", *memory_check(memory(), max_memory_mb))]
+    checks.append(
+        Check(
+            "schema",
+            True,
+            f"{len(predictor.feature_columns)} feature columns match the online store; "
+            f"window of {predictor.seq_len} hours",
+        )
+    )
+
+    single = np.array([predictor.predict_proba(x)[r] for r in REGIMES])
+    valid = bool(np.isfinite(single).all() and abs(single.sum() - 1) < 1e-4)
+    checks.append(Check("outputs", valid, f"live window: {np.round(single, 4).tolist()}"))
+
+    # Serving scores one window; offline evaluation scores batches. Both, and
+    # repeated scoring, must agree.
+    batch = predictor.predict_proba_batch(np.stack([x, x]))
+    again = np.array([predictor.predict_proba(x)[r] for r in REGIMES])
+    gap = float(max(np.abs(batch - single).max(), np.abs(again - single).max()))
+    checks.append(Check("parity", gap < 1e-6, f"largest difference {gap:.2e}"))
+
+    latencies = []
+    for _ in range(runs):
+        start = time.perf_counter()
+        predictor.predict_proba(x)
+        latencies.append((time.perf_counter() - start) * 1000)
+    p99 = float(np.percentile(latencies, 99))
+    detail = f"p99 {p99:.1f} ms over {runs} runs (limit {max_p99_ms:g})"
+    checks.append(Check("latency", p99 <= max_p99_ms, detail))
+    checks.append(Check("memory", *memory_check(memory(), max_memory_mb)))
+    return checks
+
+
+def memory_check(used_mb: float, limit_mb: float) -> tuple[bool, str]:
+    return used_mb <= limit_mb, f"peak {used_mb:.0f} MB (limit {limit_mb:g})"
+
+
+# ---- Shadow test evaluation ---------------------------------------------------
+
+
+def evaluate(
+    records: list[ShadowRecord],
+    hours: int = DEFAULT_SHADOW_HOURS,
+    max_p99_ms: float = DEFAULT_P99_MS,
+    max_share: float = DEFAULT_MAX_SHARE,
+    max_ks: float = DEFAULT_MAX_KS,
+) -> dict:
+    """Judge a challenger's shadow records once there are ``hours`` of them."""
+    result: dict = {"records": len(records), "hours": hours}
+    if len(records) < hours:
+        return {**result, "status": "waiting", "checks": []}
+    result["first_hour"] = records[0].bar_time.isoformat()
+    result["last_hour"] = records[-1].bar_time.isoformat()
+    champions = sorted({r.champion.registry_version or "" for r in records} - {""})
+    result["champion"] = ", ".join(champions) or None
+
+    errors = [r for r in records if r.challenger.error is not None]
+    checks = [
+        Check(
+            "errors",
+            not errors,
+            f"{len(errors)} of {len(records)} hours failed"
+            + (f", e.g. {errors[0].challenger.error}" if errors else ""),
+        )
+    ]
+    scored = [r for r in records if r.challenger.error is None]
+    if not scored:
+        return {**result, "status": "failed", "checks": [asdict(c) for c in checks]}
+
+    p99 = float(np.percentile([r.challenger.latency_ms for r in scored], 99))
+    checks.append(Check("latency", p99 <= max_p99_ms, f"p99 {p99:.1f} ms (limit {max_p99_ms:g})"))
+
+    predicted = [max(p, key=p.get) for p in (r.challenger.probabilities for r in scored)]
+    shares = {regime: predicted.count(regime) / len(predicted) for regime in REGIMES}
+    top = max(shares, key=shares.get)
+    checks.append(
+        Check(
+            "class_share",
+            shares[top] <= max_share,
+            f"{top} predicted for {shares[top]:.0%} of hours (limit {max_share:.0%})",
+        )
+    )
+
+    paired = [r for r in scored if r.champion.probabilities is not None]
+    if len(paired) < 2:
+        checks.append(Check("ks", True, "skipped: no champion predictions to compare with"))
+    else:
+        statistics = {
+            regime: ks_statistic(
+                np.array([r.challenger.probabilities[regime] for r in paired]),
+                np.array([r.champion.probabilities[regime] for r in paired]),
+            )
+            for regime in REGIMES
+        }
+        worst = max(statistics, key=statistics.get)
+        detail = ", ".join(f"{r} {s:.3f}" for r, s in statistics.items())
+        checks.append(
+            Check(
+                "ks",
+                statistics[worst] < max_ks,
+                f"{detail} over {len(paired)} paired hours (limit {max_ks:g})",
+            )
+        )
+        result["max_ks"] = round(statistics[worst], 4)
+    result["p99_ms"] = round(p99, 3)
+    result["max_share"] = round(shares[top], 4)
+    return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
+
+
+# ---- Command line -------------------------------------------------------------
+
+
+def _shadow_store() -> ShadowStore:
+    store = store_from_env()
+    if store is None:
+        raise SystemExit("REDIS_URL is not set")
+    return ShadowStore(store.client)
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    health_cmd = commands.add_parser("health", help="model health check")
+    health_cmd.add_argument("--model-uri", required=True)
+    health_cmd.add_argument("--expect-version", help="fail unless the alias resolves to it")
+    health_cmd.add_argument("--runs", type=int, default=DEFAULT_RUNS)
+    health_cmd.add_argument("--max-p99-ms", type=float, default=DEFAULT_P99_MS)
+    health_cmd.add_argument("--max-memory-mb", type=float, default=DEFAULT_MAX_MEMORY_MB)
+
+    evaluate_cmd = commands.add_parser("evaluate", help="judge a challenger's shadow records")
+    evaluate_cmd.add_argument("--challenger", required=True, help="e.g. crypto-watch-regime/7")
+    evaluate_cmd.add_argument("--hours", type=int, default=DEFAULT_SHADOW_HOURS)
+    evaluate_cmd.add_argument("--max-p99-ms", type=float, default=DEFAULT_P99_MS)
+    evaluate_cmd.add_argument("--max-share", type=float, default=DEFAULT_MAX_SHARE)
+    evaluate_cmd.add_argument("--max-ks", type=float, default=DEFAULT_MAX_KS)
+
+    decide_cmd = commands.add_parser("decide", help="delete a decided challenger's records")
+    decide_cmd.add_argument("--challenger", required=True)
+
+    args = parser.parse_args(argv)
+    coin = coin_from_env()
+
+    if args.command == "health":
+        try:
+            loaded = ModelSource(uri=args.model_uri).load()
+        except ModelLoadError as err:
+            failed = [asdict(Check("loads", False, str(err)))]
+            print(json.dumps({"status": "failed", "checks": failed}))
+            return 1
+        store = store_from_env()
+        window = store.read(coin) if store is not None else None
+        checks = health(
+            loaded, window, args.expect_version, args.runs, args.max_p99_ms, args.max_memory_mb
+        )
+        status = outcome(checks)
+        print(
+            json.dumps(
+                {
+                    "status": status,
+                    "model": loaded.registry_version,
+                    "checks": [asdict(c) for c in checks],
+                }
+            )
+        )
+        return 0 if status == "passed" else 1
+
+    store = _shadow_store()
+    if args.command == "evaluate":
+        records = store.read(coin, args.challenger)
+        result = evaluate(records, args.hours, args.max_p99_ms, args.max_share, args.max_ks)
+        print(json.dumps({"challenger": args.challenger, **result}))
+        return 0
+
+    store.decide(coin, args.challenger)
+    print(json.dumps({"challenger": args.challenger, "status": "decided"}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

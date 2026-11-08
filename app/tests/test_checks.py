@@ -1,0 +1,243 @@
+import json
+
+import fakeredis
+import numpy as np
+import pandas as pd
+import pytest
+from scipy.stats import ks_2samp
+
+from app import checks
+from app.models import LoadedModel
+from app.predictor import Predictor
+from app.shadow import ModelScore, ShadowRecord, ShadowStore
+from app.tests.conftest import make_artifact
+from app.tests.test_live import BAR, NOW, window
+from feature_store.online import RedisOnlineStore
+from model.labels import REGIMES
+
+CHALLENGER = "crypto-watch-regime/7"
+
+
+@pytest.fixture
+def loaded(model_artifact) -> LoadedModel:
+    return LoadedModel(Predictor.load(model_artifact), CHALLENGER, "models:/x@staging", NOW)
+
+
+def by_name(results) -> dict[str, checks.Check]:
+    return {c.name: c for c in results}
+
+
+# ---- KS statistic ----
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_ks_statistic_matches_scipy(seed):
+    rng = np.random.default_rng(seed)
+    a, b = rng.random(72), rng.random(60) ** 2
+
+    assert checks.ks_statistic(a, b) == pytest.approx(ks_2samp(a, b).statistic)
+
+
+def test_ks_statistic_of_identical_samples_is_zero():
+    a = np.array([0.1, 0.2, 0.2, 0.9])
+    assert checks.ks_statistic(a, a) == 0
+
+
+# ---- Health check ----
+
+
+def test_a_healthy_model_passes_every_check(loaded):
+    results = checks.health(loaded, window(), expect_version="7", memory=lambda: 300)
+
+    assert checks.outcome(results) == "passed"
+    assert set(by_name(results)) == {
+        "loads",
+        "version",
+        "schema",
+        "outputs",
+        "parity",
+        "latency",
+        "memory",
+    }
+
+
+def test_the_wrong_version_fails(loaded):
+    results = by_name(checks.health(loaded, window(), expect_version="8", memory=lambda: 300))
+
+    assert not results["version"].passed
+    assert "expected 8, loaded 7" in results["version"].detail
+
+
+def test_features_the_model_doesnt_expect_fail_the_schema_check(loaded):
+    other = window(columns=tuple(f"x{i}" for i in range(7)))
+
+    results = checks.health(loaded, other, memory=lambda: 300)
+
+    assert checks.outcome(results) == "failed"
+    assert not by_name(results)["schema"].passed
+
+
+def test_no_live_window_fails_the_schema_check(loaded):
+    results = by_name(checks.health(loaded, None, memory=lambda: 300))
+
+    assert not results["schema"].passed
+    assert "memory" in results
+
+
+def test_latency_and_memory_limits(loaded):
+    results = by_name(
+        checks.health(loaded, window(), runs=5, max_p99_ms=0, max_memory_mb=100, memory=lambda: 300)
+    )
+
+    assert not results["latency"].passed
+    assert not results["memory"].passed
+    assert "peak 300 MB (limit 100)" in results["memory"].detail
+
+
+# ---- Shadow test evaluation ----
+
+
+def probs(top: str, p: float = 0.8) -> dict[str, float]:
+    rest = (1 - p) / (len(REGIMES) - 1)
+    return {r: (p if r == top else rest) for r in REGIMES}
+
+
+def records(
+    n: int,
+    tops=None,
+    champion_tops=None,
+    latency: float = 2.0,
+    errors: int = 0,
+    champion: bool = True,
+) -> list[ShadowRecord]:
+    rng = np.random.default_rng(0)
+    tops = tops or [REGIMES[i % len(REGIMES)] for i in range(n)]
+    champion_tops = champion_tops or tops
+    out = []
+    for i in range(n):
+        bar = BAR + pd.Timedelta(hours=i)
+        p = 0.6 + 0.3 * rng.random()
+        if i < errors:
+            challenger = ModelScore(CHALLENGER, "sha256:c", error="boom")
+        else:
+            challenger = ModelScore(CHALLENGER, "sha256:c", probs(tops[i], p), latency)
+        champ = (
+            ModelScore("crypto-watch-regime/3", "sha256:p", probs(champion_tops[i], p), 2.0)
+            if champion
+            else ModelScore(None, None, error="No model loaded")
+        )
+        out.append(ShadowRecord(bar, bar + pd.Timedelta("1min"), challenger, champ))
+    return out
+
+
+def test_waits_until_the_window_is_complete():
+    result = checks.evaluate(records(10), hours=12)
+
+    assert result["status"] == "waiting"
+    assert result["records"] == 10
+
+
+def test_a_candidate_like_the_champion_passes():
+    result = checks.evaluate(records(12), hours=12)
+
+    assert result["status"] == "passed"
+    assert result["champion"] == "crypto-watch-regime/3"
+    assert result["max_ks"] == 0
+    assert result["first_hour"] == BAR.isoformat()
+    assert {c["name"] for c in result["checks"]} == {"errors", "latency", "class_share", "ks"}
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "failing"),
+    [
+        ({"errors": 1}, "errors"),
+        ({"latency": 500.0}, "latency"),
+        ({"tops": ["flat"] * 12}, "class_share"),
+        ({"champion_tops": ["flat"] * 12}, "ks"),
+    ],
+)
+def test_each_check_can_block(kwargs, failing):
+    result = checks.evaluate(records(12, **kwargs), hours=12)
+
+    assert result["status"] == "failed"
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == [failing]
+
+
+def test_without_a_champion_the_ks_check_is_skipped():
+    result = checks.evaluate(records(12, champion=False), hours=12)
+
+    assert result["status"] == "passed"
+    assert "skipped" in {c["name"]: c for c in result["checks"]}["ks"]["detail"]
+
+
+def test_every_hour_failing_is_a_failure():
+    result = checks.evaluate(records(4, errors=4), hours=4)
+
+    assert result["status"] == "failed"
+
+
+# ---- Command line ----
+
+
+@pytest.fixture
+def redis_store(monkeypatch):
+    store = RedisOnlineStore(fakeredis.FakeRedis())
+    monkeypatch.setattr(checks, "store_from_env", lambda: store)
+    return store
+
+
+def test_cli_evaluates_then_decides(redis_store, capsys):
+    shadow = ShadowStore(redis_store.client)
+    for record in records(3):
+        shadow.add("bitcoin", record)
+
+    assert checks.main(["evaluate", "--challenger", CHALLENGER, "--hours", "3"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["challenger"] == CHALLENGER
+    assert result["status"] == "passed"
+
+    assert checks.main(["decide", "--challenger", CHALLENGER]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "decided"
+    assert shadow.read("bitcoin", CHALLENGER) == []
+    assert shadow.is_decided("bitcoin", CHALLENGER)
+
+
+def test_cli_health_prints_json_and_exits_on_the_result(
+    redis_store, loaded, monkeypatch, capsys, tmp_path
+):
+    redis_store.write(window())
+
+    class Source:
+        def __init__(self, uri):
+            self.uri = uri
+
+        def load(self):
+            return loaded
+
+    monkeypatch.setattr(checks, "ModelSource", Source)
+    args = ["health", "--model-uri", "models:/crypto-watch-regime@staging", "--runs", "3"]
+
+    assert checks.main([*args, "--expect-version", "7"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "passed"
+    assert checks.main([*args, "--expect-version", "8"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "failed"
+
+
+def test_cli_health_reports_a_model_that_wont_load(redis_store, monkeypatch, capsys, tmp_path):
+    path = make_artifact(tmp_path / "bad", nan_weights=True)
+
+    class Source:
+        def __init__(self, uri):
+            pass
+
+        def load(self):
+            from app.models import ModelSource
+
+            return ModelSource(path=path).load()
+
+    monkeypatch.setattr(checks, "ModelSource", Source)
+
+    assert checks.main(["health", "--model-uri", "models:/crypto-watch-regime@staging"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "failed"
+    assert result["checks"][0]["name"] == "loads"
