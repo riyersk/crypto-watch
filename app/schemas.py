@@ -16,6 +16,12 @@ class FeatureFreshness(BaseModel):
     age_seconds: float | None = Field(default=None, description="Seconds since that hour closed.")
 
 
+class ModelInfo(BaseModel):
+    model_version: str
+    model_registry_version: str | None = None
+    loaded_at: datetime
+
+
 class HealthResponse(BaseModel):
     status: str
     app_version: str
@@ -23,7 +29,23 @@ class HealthResponse(BaseModel):
     model_registry_version: str | None = Field(
         default=None, description="Registered model and version (name/version), if loaded by alias."
     )
+    model_loaded_at: datetime | None = None
+    champion: ModelInfo | None = Field(
+        default=None,
+        description="Staging only: the production model, loaded alongside for the shadow test.",
+    )
     features: FeatureFreshness
+
+
+class ReloadResponse(BaseModel):
+    status: Literal["reloaded", "unchanged"]
+    model_version: str
+    model_registry_version: str | None
+    previous_model_version: str | None
+    champion: ModelInfo | None = None
+    champion_error: str | None = Field(
+        default=None, description="Why the champion kept its previous model, if it did."
+    )
 
 
 class PredictRequest(BaseModel):

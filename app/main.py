@@ -3,19 +3,23 @@
 Run locally with: uv run uvicorn app.main:app --reload
 The model is loaded at startup from the MLflow registry if $MODEL_URI is set
 (e.g. models:/crypto-watch-regime@production), otherwise from $MODEL_PATH
-(default: artifacts/model.pt).
+(default: artifacts/model.pt). POST /reload (with $RELOAD_TOKEN) loads it again,
+e.g. after the alias moved. On staging, $CHAMPION_URI loads the production
+model alongside for the shadow test.
 Live features come from the Redis online store at $REDIS_URL, if set.
 """
 
+import hmac
 import logging
 import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
 import numpy as np
 import pandas as pd
-from fastapi import Body, FastAPI, HTTPException, Request, Response
+from fastapi import Body, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -30,51 +34,44 @@ from app.live import (
     store_from_env,
 )
 from app.metrics import HttpMetrics, instrument
+from app.models import LoadedModel, ModelLoadError, ModelSource
 from app.predictor import Predictor
-from app.registry import (
-    MODEL_URI_ENV,
-    ModelRef,
-    RegistryClient,
-    RegistryError,
-    cache_dir_from_env,
-    fetch_model,
+from app.registry import MODEL_URI_ENV, RegistryClient
+from app.schemas import (
+    FeatureFreshness,
+    HealthResponse,
+    ModelInfo,
+    PredictRequest,
+    PredictResponse,
+    ReloadResponse,
 )
-from app.schemas import FeatureFreshness, HealthResponse, PredictRequest, PredictResponse
 from feature_store.online import RedisOnlineStore
 
 logger = logging.getLogger(__name__)
 
 MODEL_PATH_ENV = "MODEL_PATH"
 DEFAULT_MODEL_PATH = Path("artifacts/model.pt")
+CHAMPION_URI_ENV = "CHAMPION_URI"
+RELOAD_TOKEN_ENV = "RELOAD_TOKEN"
 
 
-def load_predictor(path: Path) -> Predictor | None:
-    """Load the model if the file exists; the API still starts without one."""
-    if not path.exists():
-        logger.warning("No model at %s; /predict will return 503 until one is loaded", path)
-        return None
-    predictor = Predictor.load(path)
-    logger.info("Loaded model %s from %s", predictor.version, path)
-    return predictor
-
-
-def load_registry_model(
-    uri: str, client: RegistryClient | None = None
-) -> tuple[Predictor | None, str | None]:
-    """Load the version a registry alias points to; returns the predictor and 'name/version'.
-
-    Like a missing file, a failure leaves the API running without a model.
-    """
+def try_load(source: ModelSource, role: str) -> LoadedModel | None:
+    """Load at startup; a failure leaves the API running without that model."""
     try:
-        ref = ModelRef.parse(uri)
-        fetched = fetch_model(ref, client or RegistryClient.from_env(), cache_dir_from_env())
-    except (ValueError, RegistryError) as err:
-        logger.error("Couldn't load %s (%s); /predict will return 503", uri, err)
-        return None, None
-    predictor = Predictor.load(fetched.path)
-    source = "cache" if fetched.from_cache else "registry"
-    logger.info("Loaded %s version %s (%s) from the %s", ref.name, fetched.version, uri, source)
-    return predictor, f"{ref.name}/{fetched.version}"
+        return source.load()
+    except ModelLoadError as err:
+        logger.error("No %s model from %s (%s)", role, source.description, err)
+        return None
+
+
+def model_info(loaded: LoadedModel | None) -> ModelInfo | None:
+    if loaded is None:
+        return None
+    return ModelInfo(
+        model_version=loaded.predictor.version,
+        model_registry_version=loaded.registry_version,
+        loaded_at=loaded.loaded_at,
+    )
 
 
 async def validation_error_response(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -108,15 +105,45 @@ def create_app(
     application.add_exception_handler(RequestValidationError, validation_error_response)
 
     model_uri = os.environ.get(MODEL_URI_ENV)
-    registry_version = None
+    registry_factory = (lambda: registry) if registry is not None else None
     if model_path is None and model_uri:
-        predictor, registry_version = load_registry_model(model_uri, registry)
+        source = ModelSource(uri=model_uri, registry=registry_factory, clock=clock)
     else:
         path = model_path or Path(os.environ.get(MODEL_PATH_ENV, DEFAULT_MODEL_PATH))
-        predictor = load_predictor(path)
-    application.state.predictor = predictor
-    application.state.model_version = predictor.version if predictor else None
-    application.state.model_registry_version = registry_version
+        source = ModelSource(path=path, clock=clock)
+    champion_uri = os.environ.get(CHAMPION_URI_ENV)
+    champion_source = (
+        ModelSource(uri=champion_uri, registry=registry_factory, clock=clock)
+        if champion_uri
+        else None
+    )
+    application.state.reload_token = os.environ.get(RELOAD_TOKEN_ENV)
+    reload_lock = threading.Lock()
+
+    metrics = HttpMetrics()
+    application.state.metrics = metrics
+    instrument(application, metrics)
+
+    def install(loaded: LoadedModel | None) -> None:
+        """Swap in a model. Requests read the predictor once, so each finishes on one model."""
+        application.state.model = loaded
+        application.state.predictor = loaded.predictor if loaded else None
+        application.state.model_version = loaded.predictor.version if loaded else None
+        application.state.model_registry_version = loaded.registry_version if loaded else None
+        if loaded:
+            metrics.set_model(
+                "serving", loaded.predictor.version, loaded.registry_version, loaded.loaded_at
+            )
+
+    def install_champion(loaded: LoadedModel | None) -> None:
+        application.state.champion = loaded
+        if loaded:
+            metrics.set_model(
+                "champion", loaded.predictor.version, loaded.registry_version, loaded.loaded_at
+            )
+
+    install(try_load(source, "serving"))
+    install_champion(try_load(champion_source, "champion") if champion_source else None)
     application.state.online_store = online_store if online_store is not None else store_from_env()
     application.state.coin = coin_from_env()
     application.state.max_feature_age = max_age_from_env()
@@ -129,10 +156,6 @@ def create_app(
             application.state.max_feature_age,
         )
 
-    metrics = HttpMetrics()
-    application.state.metrics = metrics
-    instrument(application, metrics)
-
     @application.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         live = freshness()
@@ -141,6 +164,8 @@ def create_app(
             app_version=__version__,
             model_version=application.state.model_version,
             model_registry_version=application.state.model_registry_version,
+            model_loaded_at=application.state.model.loaded_at if application.state.model else None,
+            champion=model_info(application.state.champion),
             features=FeatureFreshness(
                 status=live.status,
                 bar_time=live.window.bar_time if live.window else None,
@@ -177,6 +202,52 @@ def create_app(
             probabilities=probabilities,
             model_version=loaded.version,
             bar_time=bar_time,
+        )
+
+    @application.post("/reload", response_model=ReloadResponse)
+    def reload(authorization: Annotated[str | None, Header()] = None) -> ReloadResponse:
+        """Load the model again (e.g. after its alias moved) without restarting.
+
+        The new model must load and pass a sanity check before it replaces the
+        current one; otherwise the current model keeps serving (422).
+        """
+        token = application.state.reload_token
+        if not token:
+            raise HTTPException(
+                status_code=503, detail=f"Reload is disabled (set {RELOAD_TOKEN_ENV})"
+            )
+        if not hmac.compare_digest(authorization or "", f"Bearer {token}"):
+            raise HTTPException(status_code=401, detail="Missing or wrong reload token")
+
+        with reload_lock:
+            previous = application.state.model_version
+            try:
+                loaded = source.load()
+            except ModelLoadError as err:
+                metrics.reloads.labels("rejected").inc()
+                kept = previous or "no model"
+                raise HTTPException(
+                    status_code=422, detail=f"Rejected the new model, still serving {kept}: {err}"
+                ) from err
+            install(loaded)
+            result = "unchanged" if loaded.predictor.version == previous else "reloaded"
+            metrics.reloads.labels(result).inc()
+
+            champion_error = None
+            if champion_source is not None:
+                try:
+                    install_champion(champion_source.load())
+                except ModelLoadError as err:
+                    champion_error = str(err)
+
+        logger.info("Reload: %s, serving %s", result, loaded.predictor.version)
+        return ReloadResponse(
+            status=result,
+            model_version=loaded.predictor.version,
+            model_registry_version=loaded.registry_version,
+            previous_model_version=previous,
+            champion=model_info(application.state.champion),
+            champion_error=champion_error,
         )
 
     @application.get("/metrics", include_in_schema=False)

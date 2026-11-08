@@ -39,6 +39,7 @@ jobs:
       CW_OPS_PRIVATE_IP: ${{ vars.OPS_PRIVATE_IP }}
       CW_REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
       CW_MLFLOW_READER_PASSWORD: ${{ secrets.MLFLOW_READER_PASSWORD }}
+      CW_RELOAD_TOKEN: ${{ secrets.RELOAD_TOKEN }}
     steps:
       - uses: actions/checkout@v6
 

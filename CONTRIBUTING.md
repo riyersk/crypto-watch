@@ -31,8 +31,8 @@ Details, setup and troubleshooting: [docs/ops/releases.md](docs/ops/releases.md)
 2. Every push to a release branch reruns lint and tests, rebuilds the image, deploys to staging, and runs the health check and chaos suite.
 3. If staging fails, commit the fix directly to the release branch and push again. Don't pull in new work from `develop`.
 4. When the gates pass, the pipeline opens a PR into `main` and merges it; `main` only accepts PRs whose last commit passed the staging checks. The merge deploys the same image to production and tags `vX.Y.Z`.
-5. The pipeline then opens a back-merge PR from the release branch into `develop`, so staging fixes reach the next release. It merges itself once CI passes; if it has conflicts, resolve them like any PR.
-6. Delete the release branch.
+5. The pipeline then opens a back-merge PR into `develop` (from `back-merge/vX.Y.Z`, a branch at the merge commit on `main`), so staging fixes reach the next release. It merges itself once CI passes; if it has conflicts, resolve them like any PR.
+6. GitHub deletes the release branch when its PR merges; nothing to clean up.
 
 ## Hotfixes
 

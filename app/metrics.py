@@ -8,6 +8,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
 )
@@ -38,6 +39,37 @@ class HttpMetrics:
             ["method", "route"],
             registry=self.registry,
         )
+
+        self.reloads = Counter(
+            "model_reloads",
+            "Model reloads by result: reloaded, unchanged or rejected.",
+            ["result"],
+            registry=self.registry,
+        )
+        self.model_info = Gauge(
+            "model_info",
+            "The model each role serves (value always 1).",
+            ["role", "version", "registry_version"],
+            registry=self.registry,
+        )
+        self.model_loaded = Gauge(
+            "model_loaded_timestamp_seconds",
+            "When each role's model was loaded (Unix time).",
+            ["role"],
+            registry=self.registry,
+        )
+
+        self._model_labels: dict[str, tuple[str, str, str]] = {}
+
+    def set_model(self, role: str, version: str, registry_version: str | None, loaded_at) -> None:
+        """Record the model a role now serves, replacing what it served before."""
+        labels = (role, version, registry_version or "")
+        previous = self._model_labels.get(role)
+        if previous is not None and previous != labels:
+            self.model_info.remove(*previous)  # one series per role
+        self.model_info.labels(*labels).set(1)
+        self._model_labels[role] = labels
+        self.model_loaded.labels(role).set(loaded_at.timestamp())
 
     def render(self) -> Response:
         """Return all metrics in Prometheus text format."""

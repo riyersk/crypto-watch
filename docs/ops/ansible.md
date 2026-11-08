@@ -5,7 +5,7 @@
 | It sets up | Details |
 |---|---|
 | Docker, Nginx | from Ubuntu's packages, enabled at boot; plus `python3-docker` for the deploy modules |
-| App settings | `/etc/crypto-watch/app.env` (root only, mode 600): `MODEL_URI` (`@staging` or `@production`), MLflow address and `reader` account, `REDIS_URL`, `MODEL_CACHE_DIR`, `COIN` |
+| App settings | `/etc/crypto-watch/app.env` (root only, mode 600): `MODEL_URI` (`@staging` or `@production`), on staging `CHAMPION_URI` (`@production`, for the shadow test), `RELOAD_TOKEN`, MLflow address and `reader` account, `REDIS_URL`, `MODEL_CACHE_DIR`, `COIN` |
 | Model cache | `/var/lib/crypto-watch/models`, owned by the container's user (uid 10001) |
 | Nginx site | `/nginx-health` returns 200; everything else goes to the live slot (503 until a container is deployed, see [deploy.md](deploy.md)); Ubuntu's default site off |
 
@@ -20,6 +20,7 @@ Nothing secret is in the repo. The playbook reads these from the environment, an
 | `CW_OPS_PRIVATE_IP` | repository variable `OPS_PRIVATE_IP` | where Redis and MLflow are |
 | `CW_REDIS_PASSWORD` | Environment secret `REDIS_PASSWORD` | Redis password |
 | `CW_MLFLOW_READER_PASSWORD` | Environment secret `MLFLOW_READER_PASSWORD` | MLflow `reader` account |
+| `CW_RELOAD_TOKEN` | Environment secret `RELOAD_TOKEN` | token `POST /reload` requires |
 | `CW_STAGING_HOST`, `CW_PRODUCTION_HOST` | repository variables `STAGING_PRIVATE_IP`, `PRODUCTION_PRIVATE_IP` | where to connect (inside the VPC) |
 | SSH key | Environment secret `DEPLOY_SSH_KEY` | the deploy key from [hosts.md](hosts.md) step 2 |
 
@@ -44,8 +45,11 @@ On your Mac, from the repo root.
      ssh crypto-ops "sudo sed -n 's/^requirepass //p' /etc/redis/redis.conf.d-crypto-watch" | tr -d '\n' |
        gh secret set REDIS_PASSWORD --env "$env"
      gh secret set MLFLOW_READER_PASSWORD --env "$env"
+     openssl rand -hex 24 | tr -d '\n' | gh secret set RELOAD_TOKEN --env "$env"
    done
    ```
+
+   The reload token is generated and stored without being shown; the pipeline uses it from the secret, so you never need to see it.
 
 3. **Set the addresses** (private IPs from [hosts.md](hosts.md) step 4, or the lookup below):
 
@@ -78,6 +82,8 @@ read -s CW_MLFLOW_READER_PASSWORD && export CW_MLFLOW_READER_PASSWORD
 uv run ansible-playbook playbooks/configure_env.yml --limit staging --check --diff
 uv run ansible-playbook playbooks/configure_env.yml --limit staging
 ```
+
+**Settings changes reach the API on its next start.** The container reads `app.env` when it starts, so after a configure run that changed settings, deploy again (or restart the live slot: `ssh crypto-staging 'sudo docker restart crypto-watch-$(sudo cat /etc/crypto-watch/active-slot)'`).
 
 **A brand-new host needs a real run first.** In a dry run, Ansible doesn't really install Docker or Nginx, so the later tasks that use them fail with "Could not find the requested service". After the first real run, dry runs work.
 

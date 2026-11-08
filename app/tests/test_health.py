@@ -15,6 +15,8 @@ def test_health_returns_ok_with_versions():
         "app_version": __version__,
         "model_version": None,
         "model_registry_version": None,
+        "model_loaded_at": None,
+        "champion": None,
         "features": {"status": "not_configured", "bar_time": None, "age_seconds": None},
     }
 
