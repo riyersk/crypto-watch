@@ -46,7 +46,7 @@ Run steps 1–7 on your Mac from the repo root, **in one terminal session**: lat
 
 ```bash
 aws login --profile crypto-watch
-export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
+export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""   # no pager: output prints straight through
 ```
 
 1. **Keep CI jobs off the GPU runner.** CI jobs run on `${{ vars.CI_RUNNER || 'self-hosted' }}`, set to the CI runner's own label `ci` (see [ci-runner.md](ci-runner.md)); GPU runners only ever get their own `gpu-<run id>` label, so a GPU runner waiting for its job can never pick up a CI job.

@@ -32,7 +32,7 @@ On your Mac from the repo root, in one terminal session:
 
 ```bash
 aws login --profile crypto-watch
-export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1
+export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""   # no pager: output prints straight through
 ```
 
 1. **Look up the ops instance and the CI runner's security group:**
