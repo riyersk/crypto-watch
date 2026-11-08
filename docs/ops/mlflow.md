@@ -126,7 +126,7 @@ The server listens on all interfaces, and the ops security group decides who can
 
 - **CI runner** (#53): TCP 5000 from the `crypto-watch-ci` security group, set up in [ci-runner.md](ci-runner.md). It uses the `pipeline` account.
 - **GPU runner** (#40): TCP 5000 from the `crypto-watch-gpu` security group, set up in [gpu.md](gpu.md). It uses the `pipeline` account.
-- **Staging and production** (Week 3): add TCP 5000 from their security groups and give them the `reader` account, through their environment, never baked into an image.
+- **Staging and production** (#62): TCP 5000 from the `crypto-watch-staging` and `crypto-watch-production` security groups, set up in [hosts.md](hosts.md). They use the read-only `reader` account, through their environment, never baked into an image.
 
 Never allow 5000 from `0.0.0.0/0`. MLflow accepts requests addressed to localhost and private IPs by default (its `Host` header check), so `http://<ops private IP>:5000` works inside the VPC without extra settings. Traffic inside the VPC is plain HTTP, so keep the server off the public internet.
 

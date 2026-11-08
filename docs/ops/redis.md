@@ -49,10 +49,10 @@ All commands run on the ops instance (`ssh crypto-ops`).
 
    (`redis-cli -u` with a URL that has no username fails with WRONGPASS on some versions, so the password is passed with `-a`. The Python client reads the URL correctly.)
 
-## Access from staging and production (Week 3)
+## Access from staging and production
 
-The API on the staging and production servers will read this Redis over the VPC. When those servers exist:
+The API on the staging and production hosts reads this Redis over the VPC ([hosts.md](hosts.md)):
 
-- Add the instance's private IP to `bind` in `/etc/redis/redis.conf.d-crypto-watch` (for example `bind 127.0.0.1 -::1 172.31.x.x`) and restart Redis.
-- Allow TCP 6379 in the ops security group **only from the staging and production security groups**, never from `0.0.0.0/0`.
-- Give the API `REDIS_URL=redis://:<password>@<ops private IP>:6379/0` through its environment, not the image.
+- Redis also listens on the ops instance's private IP (`bind 127.0.0.1 -::1 <private IP>` in `/etc/redis/redis.conf.d-crypto-watch`), and keeps requiring the password.
+- The ops security group allows TCP 6379 **only from the staging and production security groups**, never from `0.0.0.0/0`.
+- The hosts get `REDIS_URL=redis://:<password>@<ops private IP>:6379/0` through their environment (Ansible, #63), not the image.
