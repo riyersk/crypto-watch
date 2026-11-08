@@ -73,11 +73,7 @@ git push -u origin release/v1.0.0
 gh run watch
 ```
 
-Watch the `cd-code` run on the release branch; when it merges into `main`, a second `cd-code` run deploys production, tags `v1.0.0` and opens the back-merge PR, which merges itself once CI passes. Then delete the release branch:
-
-```bash
-git push origin --delete release/v1.0.0
-```
+Watch the `cd-code` run on the release branch; when it merges into `main`, a second `cd-code` run deploys production, tags `v1.0.0` and opens the back-merge PR from `back-merge/v1.0.0` (a branch at the merge commit on `main`), which merges itself once CI passes. GitHub deletes the release branch when its PR merges (the repository's "automatically delete head branches" setting), and the back-merge branch the same way; nothing needs either afterwards.
 
 **Fixes during staging:** commit to the release branch and push. Never merge new work from `develop` into a release branch.
 

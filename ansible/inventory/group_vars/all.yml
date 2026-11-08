@@ -3,6 +3,7 @@
 ops_private_ip: "{{ lookup('ansible.builtin.env', 'CW_OPS_PRIVATE_IP') }}"
 redis_password: "{{ lookup('ansible.builtin.env', 'CW_REDIS_PASSWORD') }}"
 mlflow_reader_password: "{{ lookup('ansible.builtin.env', 'CW_MLFLOW_READER_PASSWORD') }}"
+reload_token: "{{ lookup('ansible.builtin.env', 'CW_RELOAD_TOKEN') }}"
 
 registered_model: crypto-watch-regime
 coin: bitcoin

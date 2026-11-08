@@ -121,7 +121,8 @@ uv run python -m model.regression build
 |---|---|
 | `GET /health` | Status, app version, the loaded model's content hash (`null` if none), and live feature freshness |
 | `POST /predict` | Regime and class probabilities for the latest completed hour (no body), or for a posted window |
-| `GET /metrics` | Prometheus metrics |
+| `POST /reload` | Load the model again (e.g. after its alias moved) without restarting; needs `Authorization: Bearer $RELOAD_TOKEN`. A model that fails to load or gives invalid probabilities is rejected (422) and the current one keeps serving. |
+| `GET /metrics` | Prometheus metrics, including the served model (`model_info`) and reload results (`model_reloads_total`) |
 
 The service loads its model at startup, from one of:
 
