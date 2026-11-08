@@ -1,0 +1,11 @@
+# Bring a staging or production host to the state where it can run the API:
+# Docker, Nginx, the model cache and the app's settings. Safe to rerun; a second
+# run changes nothing. Deploying the container itself is deploy.yml (#64).
+#
+#   uv run ansible-playbook playbooks/configure_env.yml -l staging
+#   uv run ansible-playbook playbooks/configure_env.yml -l production --check --diff
+- name: Configure the API host
+  hosts: staging:production
+  become: true
+  roles:
+    - host

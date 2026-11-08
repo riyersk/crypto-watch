@@ -1,0 +1,16 @@
+# Managed by Ansible (ansible/roles/host). deploy.yml (#64) replaces the
+# placeholder below with the blue/green upstream.
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location = /nginx-health {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    location / {
+        default_type application/json;
+        return 503 '{"detail": "No API container deployed yet"}';
+    }
+}

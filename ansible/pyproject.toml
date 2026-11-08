@@ -1,0 +1,13 @@
+# Ansible runs from its own locked environment (on the CI runner, or your Mac),
+# separate from the app's dependencies, like the MLflow server (ops/mlflow).
+[project]
+name = "crypto-watch-ansible"
+version = "0.1.0"
+description = "Ansible for the crypto-watch staging and production hosts"
+requires-python = ">=3.12"
+dependencies = [
+    "ansible-core>=2.21.6",
+]
+
+[tool.uv]
+package = false
