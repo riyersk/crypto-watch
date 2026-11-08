@@ -2,6 +2,7 @@ import shutil
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client.parser import text_string_to_metric_families
 
 from app.main import create_app
 from app.registry import RegistryClient
@@ -155,11 +156,25 @@ def test_no_champion_outside_staging(model_artifact):
     assert TestClient(create_app(model_artifact)).get("/health").json()["champion"] is None
 
 
+def samples(client, name: str) -> list:
+    """The samples of one metric, parsed rather than matched as text."""
+    text = client.get("/metrics").text
+    return [
+        sample
+        for family in text_string_to_metric_families(text)
+        for sample in family.samples
+        if sample.name == name
+    ]
+
+
 def test_metrics_report_the_served_model(model_artifact):
     client = TestClient(create_app(model_artifact))
     version = client.get("/health").json()["model_version"]
 
-    text = client.get("/metrics").text
+    info = samples(client, "model_info")
+    loaded = samples(client, "model_loaded_timestamp_seconds")
 
-    assert f'model_info{{role="serving",version="{version}",registry_version=""}} 1.0' in text
-    assert 'model_loaded_timestamp_seconds{role="serving"}' in text
+    assert [(s.labels, s.value) for s in info] == [
+        ({"role": "serving", "version": version, "registry_version": ""}, 1.0)
+    ]
+    assert [s.labels for s in loaded] == [{"role": "serving"}]
