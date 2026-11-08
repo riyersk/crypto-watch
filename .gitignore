@@ -48,3 +48,6 @@ artifacts/
 
 # Raw archive synced from S3 for local development (S3 is the source of truth)
 data/raw/source=*/
+
+# Ansible collections, installed from ansible/requirements.yml
+ansible/collections/

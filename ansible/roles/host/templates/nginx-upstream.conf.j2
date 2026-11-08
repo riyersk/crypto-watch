@@ -1,0 +1,9 @@
+# Managed by Ansible. deploy.yml rewrites this on every blue/green switch.
+upstream crypto_watch {
+    server 127.0.0.1:{{ active_port | default(8001) }} max_fails=1 fail_timeout=5s;
+{% if backup_port | default('') %}
+    # The previous slot, kept running for rollback; used only if the live slot fails.
+    server 127.0.0.1:{{ backup_port }} backup;
+{% endif %}
+    keepalive 16;
+}
