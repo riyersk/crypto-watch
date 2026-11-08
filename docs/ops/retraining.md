@@ -39,7 +39,9 @@ Every outcome is recorded on the model version as tags (`evaluation`, `ks_test`,
 
 ## After staging
 
-Moving `production` follows the staging checks (health check and shadow test, Week 3). Until those exist, promote by hand with `model.promote` once you're satisfied with the staging version. It runs on your Mac and talks to MLflow on the ops instance through an SSH tunnel, using the `pipeline` account (its password is in your password manager, from the MLflow setup).
+Once a candidate is on staging, the **shadow test** runs by itself: every hour, staging scores the candidate and the production model on the same live window and records both results in Redis ([redis.md](redis.md#shadow-test-records)). Nothing from the candidate is served by this. `/metrics` on staging shows `shadow_records_total` (by result), `shadow_model_errors_total` (by model) and `shadow_last_bar_timestamp_seconds`.
+
+Moving `production` follows the staging checks (health check and an evaluation of the shadow test, #69). Until those exist, promote by hand with `model.promote` once you're satisfied with the staging version. It runs on your Mac and talks to MLflow on the ops instance through an SSH tunnel, using the `pipeline` account (its password is in your password manager, from the MLflow setup).
 
 1. **Terminal 1: open the tunnel** and leave it running. It prints nothing; `Ctrl-C` closes it when you're done.
 
