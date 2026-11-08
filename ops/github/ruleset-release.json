@@ -1,0 +1,15 @@
+{
+  "name": "release and hotfix branches: no force pushes or deletion",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {"include": ["refs/heads/release/**", "refs/heads/hotfix/**"], "exclude": []}
+  },
+  "bypass_actors": [
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+  ],
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"}
+  ]
+}
