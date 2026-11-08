@@ -5,7 +5,8 @@ The model is loaded at startup from the MLflow registry if $MODEL_URI is set
 (e.g. models:/crypto-watch-regime@production), otherwise from $MODEL_PATH
 (default: artifacts/model.pt). POST /reload (with $RELOAD_TOKEN) loads it again,
 e.g. after the alias moved. On staging, $CHAMPION_URI loads the production
-model alongside for the shadow test.
+model alongside, and app/shadow.py records both models' predictions for each
+live hour (the shadow test).
 Live features come from the Redis online store at $REDIS_URL, if set.
 """
 
@@ -13,7 +14,8 @@ import hmac
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -45,6 +47,7 @@ from app.schemas import (
     PredictResponse,
     ReloadResponse,
 )
+from app.shadow import ShadowLoop, ShadowRecorder, ShadowStore, interval_from_env
 from feature_store.online import RedisOnlineStore
 
 logger = logging.getLogger(__name__)
@@ -88,6 +91,19 @@ def utc_now() -> pd.Timestamp:
     return pd.Timestamp.now(tz="UTC")
 
 
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Run the shadow test in the background while the server is up (staging only)."""
+    loop: ShadowLoop | None = application.state.shadow_loop
+    if loop is not None:
+        loop.start()
+    try:
+        yield
+    finally:
+        if loop is not None:
+            loop.stop()
+
+
 def create_app(
     model_path: Path | None = None,
     online_store: RedisOnlineStore | None = None,
@@ -101,7 +117,7 @@ def create_app(
     $MODEL_PATH is used. Without ``online_store``, one is created from
     $REDIS_URL if it's set.
     """
-    application = FastAPI(title="crypto-watch", version=__version__)
+    application = FastAPI(title="crypto-watch", version=__version__, lifespan=lifespan)
     application.add_exception_handler(RequestValidationError, validation_error_response)
 
     model_uri = os.environ.get(MODEL_URI_ENV)
@@ -155,6 +171,20 @@ def create_app(
             clock(),
             application.state.max_feature_age,
         )
+
+    # The shadow test needs a champion to compare with, so it runs on staging only.
+    application.state.shadow = None
+    application.state.shadow_loop = None
+    if champion_source is not None and application.state.online_store is not None:
+        application.state.shadow = ShadowRecorder(
+            ShadowStore(application.state.online_store.client),
+            application.state.coin,
+            freshness,
+            lambda: (application.state.model, application.state.champion),
+            clock,
+            metrics,
+        )
+        application.state.shadow_loop = ShadowLoop(application.state.shadow, interval_from_env())
 
     @application.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
