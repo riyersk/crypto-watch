@@ -52,22 +52,22 @@ gh workflow run deploy.yml --field environment=staging \
 Run it twice: the first deploy goes to `blue`, the second to `green` with `blue` as backup. Then:
 
 ```bash
-ssh crypto-staging 'cat /etc/crypto-watch/active-slot; sudo cat /etc/nginx/conf.d/crypto-watch-upstream.conf; docker ps --format "{{.Names}} {{.Status}} {{.Ports}}"'
-curl -s http://<staging public IP>/ | grep -o "Server name:[^<]*"
+ssh crypto-staging 'sudo cat /etc/crypto-watch/active-slot; sudo cat /etc/nginx/conf.d/crypto-watch-upstream.conf; sudo docker ps --format "{{.Names}} {{.Status}} {{.Ports}}"'
+curl -s http://<staging public IP>/ | sed 's/<[^>]*>/ /g; s/&nbsp;/ /g' | grep -i -E "server (name|address)"
 gh workflow run deploy.yml --field environment=staging --field rollback=true \
   --field check_api=false --field container_port=80
 ```
 
-The page shows which container answered; after the rollback it's the other one. Deploy the real API afterwards and the test containers are replaced.
+The page shows which container answered (its server name and address); after the rollback it's the other one. Commands on the host need `sudo`: the settings folder is root-only, and `ubuntu` isn't in the `docker` group, which would amount to root access. Deploy the real API afterwards and the test containers are replaced.
 
 ## Checking a host
 
 ```bash
-ssh crypto-staging 'cat /etc/crypto-watch/active-slot; docker ps --format "{{.Names}} {{.Status}}"; curl -s localhost/health; echo'
+ssh crypto-staging 'sudo cat /etc/crypto-watch/active-slot; sudo docker ps --format "{{.Names}} {{.Status}}"; curl -s localhost/health; echo'
 ```
 
 ## Troubleshooting
 
-- **The new slot failed its checks:** the deploy's log says which check. `ssh crypto-staging 'docker logs crypto-watch-<slot> --tail 50'` shows why (MLflow or Redis unreachable, wrong password, no model under the alias).
+- **The new slot failed its checks:** the deploy's log says which check. `ssh crypto-staging 'sudo docker logs crypto-watch-<slot> --tail 50'` shows why (MLflow or Redis unreachable, wrong password, no model under the alias).
 - **Features aren't fresh on staging:** the streamer writes the window within minutes of each hour; if it's stale, check the streamer on the ops instance. For a first deploy only, `-e allow_stale_features=true` skips that check and the live prediction.
 - **The pull is denied:** the image must be linked to this repository (the Dockerfile's `org.opencontainers.image.source` label does that on the first push), so the run's token can read it.

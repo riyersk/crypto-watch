@@ -94,7 +94,7 @@ export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""   # no
    ssh crypto-ci "RUNNER_TOKEN=$TOKEN bash setup.sh"
    ```
 
-   It installs Docker, the AWS CLI and a 4 GB swap file, registers the runner as `crypto-watch-ci` with the label `ci`, installs it as a service, and adds the restart override (below). Check from the instance that the role works:
+   It installs Docker, the AWS CLI, `gh` and a 4 GB swap file, registers the runner as `crypto-watch-ci` with the label `ci`, installs it as a service, and adds the restart override (below). Check from the instance that the role works:
 
    ```bash
    ssh crypto-ci 'aws sts get-caller-identity --query Arn --output text; aws s3 ls s3://crypto-watch-457663127228/raw/ | head -3'
