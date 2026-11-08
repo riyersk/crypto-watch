@@ -9,12 +9,20 @@
       (see docs/ops/ansible.md).
     quiet: true
 
+# Refreshing the package lists changes nothing else, so it also runs in a dry
+# run (--check); otherwise a fresh host has no lists and every package looks
+# unavailable.
+- name: Package lists are current
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  check_mode: false
+  changed_when: false
+
 - name: Docker, Nginx, and the Docker SDK the deploy modules use
   ansible.builtin.apt:
     name: [docker.io, nginx, python3-docker]
     state: present
-    update_cache: true
-    cache_valid_time: 3600
 
 - name: Docker and Nginx run at boot
   ansible.builtin.service:
