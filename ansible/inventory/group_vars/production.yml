@@ -1,0 +1,3 @@
+# The production service serves the promoted model.
+environment_name: production
+model_alias: production

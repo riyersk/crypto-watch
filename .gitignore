@@ -23,6 +23,8 @@ mlruns/
 mlartifacts/
 *.pt
 *.pth
+# ...except the small frozen reference model used by the CI regression gate
+!model/regression/reference.pt
 
 # Feast local state
 feast/data/
@@ -34,4 +36,18 @@ feast/registry.db
 # OS / editor
 .DS_Store
 .idea/
-.vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Local 5-minute archive (the server keeps its own copy outside the repo)
+data/archive/
+
+# Trained models and metrics (tracked in MLflow later, not Git)
+artifacts/
+
+# Raw archive synced from S3 for local development (S3 is the source of truth)
+data/raw/source=*/
+
+# Ansible collections, installed from ansible/requirements.yml
+ansible/collections/

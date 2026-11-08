@@ -1,0 +1,90 @@
+[project]
+name = "crypto-watch"
+version = "0.1.0"
+description = "Resilient ML model serving with dual-stream CI/CD"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.162.0",
+    "pandas>=3.1.1",
+    "prometheus-client>=0.26.0",
+    "pyarrow>=26.0.1",
+    "redis>=8.1.0",
+    "requests>=2.34.2",
+    "scikit-learn>=1.9.1",
+    "torch>=2.15.0",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "botocore[crt]>=1.43.117",
+    "dvc[s3]>=3.67.1",
+    "fakeredis>=2.40.0",
+    "httpx2>=2.16.0",
+    "pytest>=8.3",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.8",
+]
+train = [
+    "mlflow-skinny>=3.18.0",
+]
+
+[tool.uv]
+package = false
+# Local development and CI get everything; the serving image and the ops
+# instance install only what they run (--no-default-groups).
+default-groups = ["dev", "train"]
+
+[tool.uv.sources]
+# Linux (CI runner, servers) gets CPU-only PyTorch wheels; the default Linux
+# wheels bundle CUDA and are several GB. macOS uses the regular PyPI build.
+# GPU training will add its own CUDA source when it's set up.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import sorting
+    "UP",  # pyupgrade
+    "B",   # bugbear
+    "SIM", # simplify
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "app/tests",
+    "streamer/tests",
+    "features/tests",
+    "feature_store/tests",
+    "model/tests",
+]
+pythonpath = ["."]
+addopts = "-ra"
+markers = [
+    "regression: model regression gate against the committed reference model",
+]
+
+[tool.coverage.run]
+source = ["app", "feature_store", "features", "model", "streamer"]
+omit = ["*/tests/*"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+exclude_also = ['if __name__ == "__main__":']
+
+[tool.coverage.html]
+directory = "htmlcov"

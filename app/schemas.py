@@ -1,0 +1,49 @@
+"""Request and response models for the API."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class FeatureFreshness(BaseModel):
+    status: Literal["fresh", "stale", "missing", "unavailable", "not_configured"]
+    bar_time: datetime | None = Field(
+        default=None, description="Close time of the newest hour in the stored window."
+    )
+    age_seconds: float | None = Field(default=None, description="Seconds since that hour closed.")
+
+
+class HealthResponse(BaseModel):
+    status: str
+    app_version: str
+    model_version: str | None
+    model_registry_version: str | None = Field(
+        default=None, description="Registered model and version (name/version), if loaded by alias."
+    )
+    features: FeatureFreshness
+
+
+class PredictRequest(BaseModel):
+    features: list[list[FiniteFloat]] = Field(
+        min_length=1,
+        description=(
+            "Hourly feature rows, oldest first. Each row holds the raw (unscaled) "
+            "feature values in the model's feature column order."
+        ),
+    )
+
+
+class PredictResponse(BaseModel):
+    regime: Literal["bearish", "flat", "bullish"]
+    probabilities: dict[str, float]
+    model_version: str
+    bar_time: datetime | None = Field(
+        default=None,
+        description=(
+            "For live predictions: close time of the newest hour used. The regime is "
+            "for the hours after it. Null when the window was posted."
+        ),
+    )

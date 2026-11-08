@@ -1,0 +1,136 @@
+name: ci-code
+
+on:
+  pull_request:
+    branches: [develop]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-code-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Ruff lint
+        run: uv run ruff check --output-format=github
+
+      - name: Ruff format check
+        run: uv run ruff format --check
+
+      # The MLflow server and Ansible have their own environments; keep their lockfiles current too.
+      - name: MLflow server lockfile is up to date
+        run: uv lock --check --project ops/mlflow
+
+      - name: Ansible lockfile is up to date
+        run: uv lock --check --project ansible
+
+      - name: Ansible playbooks parse
+        working-directory: ansible
+        run: |
+          uv run --locked ansible-galaxy collection install -r requirements.yml
+          uv run --locked ansible-playbook --syntax-check playbooks/*.yml
+
+  test:
+    name: test
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Pytest with coverage (fails under 80%)
+        run: uv run pytest -m "not regression" --cov --cov-report=term
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          echo "## Coverage" >> "$GITHUB_STEP_SUMMARY"
+          uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+  model-regression:
+    name: model-regression
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Reference model score and train/serve parity
+        run: uv run pytest -m regression -v
+
+  docker:
+    name: docker
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    env:
+      IMAGE: crypto-watch:ci-${{ github.run_id }}
+      CONTAINER: crypto-watch-ci-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build image
+        run: docker build --tag "$IMAGE" .
+
+      - name: Start container with the reference model
+        run: |
+          docker run --detach --name "$CONTAINER" --publish 127.0.0.1::8000 \
+            --volume "$PWD/model/regression/reference.pt:/models/model.pt:ro" "$IMAGE"
+
+      - name: Smoke test
+        run: |
+          port="$(docker port "$CONTAINER" 8000 | head -n1 | cut -d: -f2)"
+          python3 scripts/smoke_test.py "http://127.0.0.1:$port" --expect-model
+
+      - name: Container logs
+        if: ${{ !cancelled() }}
+        run: docker logs "$CONTAINER" || true
+
+      - name: Clean up
+        if: ${{ always() }}
+        run: |
+          docker rm --force "$CONTAINER" || true
+          docker image rm "$IMAGE" || true
+
+  data:
+    name: data
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # Fails if any DVC-tracked file isn't in the S3 remote (e.g. dvc add without dvc push).
+      # Credentials come from the runner instance's IAM role.
+      - name: Pull DVC-tracked data from S3
+        run: uv run dvc pull
+

@@ -25,15 +25,18 @@ Examples: `feature/12-health-endpoint`, `release/v1.0.0`, `hotfix/v1.0.1`.
 
 ## Releases
 
+Details, setup and troubleshooting: [docs/ops/releases.md](docs/ops/releases.md).
+
 1. Create `release/vX.Y.Z` from `develop` and push it.
 2. Every push to a release branch reruns lint and tests, rebuilds the image, deploys to staging, and runs the health check and chaos suite.
 3. If staging fails, commit the fix directly to the release branch and push again. Don't pull in new work from `develop`.
-4. When the gates pass, the release bot opens a PR into `main` and auto-merges it once the required checks are green. The merge deploys the same image to production and tags `vX.Y.Z`.
-5. The bot then opens a back-merge PR from the release branch into `develop`, so staging fixes reach the next release. Merge it promptly.
+4. When the gates pass, the pipeline opens a PR into `main` and merges it; `main` only accepts PRs whose last commit passed the staging checks. The merge deploys the same image to production and tags `vX.Y.Z`.
+5. The pipeline then opens a back-merge PR from the release branch into `develop`, so staging fixes reach the next release. It merges itself once CI passes; if it has conflicts, resolve them like any PR.
+6. Delete the release branch.
 
 ## Hotfixes
 
-1. If production breaks, first roll back to the previous blue/green slot.
+1. If production breaks, first roll back to the previous blue/green slot: `gh workflow run deploy.yml --field environment=production --field rollback=true`.
 2. Create `hotfix/vX.Y.Z` from `main` (increment the patch version) and commit the fix.
 3. The hotfix goes through the same pipeline as a release (CI, staging, chaos suite, PR into `main`, tag, back-merge into `develop`). Hotfixes never skip staging.
 

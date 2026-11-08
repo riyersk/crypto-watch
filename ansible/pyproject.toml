@@ -1,0 +1,15 @@
+# Ansible runs from its own locked environment (on the CI runner, or your Mac),
+# separate from the app's dependencies, like the MLflow server (ops/mlflow).
+[project]
+name = "crypto-watch-ansible"
+version = "0.1.0"
+description = "Ansible for the crypto-watch staging and production hosts"
+# ansible-core 2.22 needs Python 3.13. Requiring it here keeps your Mac and the
+# CI runner (whose system Python is 3.12; uv downloads 3.13) on one version.
+requires-python = ">=3.13"
+dependencies = [
+    "ansible-core>=2.22.0",
+]
+
+[tool.uv]
+package = false

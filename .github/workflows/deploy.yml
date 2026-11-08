@@ -1,0 +1,161 @@
+name: deploy
+
+# Blue/green deploy to staging or production with Ansible (deploy.yml).
+# With no image given, builds this branch's image and pushes it to GHCR first.
+# Called by cd-code.yml (#65) with an image digest; run by hand for testing,
+# rollbacks and the static-page proof. See docs/ops/deploy.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+      image:
+        description: Image to deploy (image@sha256:...); empty builds this branch
+        type: string
+        default: ""
+      rollback:
+        description: Switch back to the previous slot instead of deploying
+        type: boolean
+        default: false
+      check_api:
+        description: Run the API checks (off for a non-API test image)
+        type: boolean
+        default: true
+      container_port:
+        description: Port the image listens on (8000 for the API)
+        type: string
+        default: "8000"
+  workflow_call:
+    # Every option is declared here with a default: an undeclared input reads
+    # as empty, and GitHub's expressions treat empty as equal to false.
+    inputs:
+      environment:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+      rollback:
+        type: boolean
+        default: false
+      check_api:
+        type: boolean
+        default: true
+      container_port:
+        type: string
+        default: "8000"
+    outputs:
+      image:
+        description: The image that was deployed
+        value: ${{ jobs.deploy.outputs.image }}
+
+permissions:
+  contents: read
+  packages: write  # push the image, and pull it on the host with this run's token
+
+jobs:
+  build:
+    name: build and push the image
+    if: inputs.image == '' && !inputs.rollback
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - id: push
+        name: Build and push
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx build --push --tag "$repo:sha-$GITHUB_SHA" \
+            --metadata-file "$RUNNER_TEMP/build.json" .
+          digest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/build.json")
+          echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$repo@$digest\` (\`sha-$GITHUB_SHA\`)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+  deploy:
+    name: deploy to ${{ inputs.environment }}
+    needs: build
+    if: >-
+      !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    defaults:
+      run:
+        working-directory: ansible
+    env:
+      CW_STAGING_HOST: ${{ vars.STAGING_PRIVATE_IP }}
+      CW_PRODUCTION_HOST: ${{ vars.PRODUCTION_PRIVATE_IP }}
+      CW_OPS_PRIVATE_IP: ${{ vars.OPS_PRIVATE_IP }}
+      CW_REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+      CW_MLFLOW_READER_PASSWORD: ${{ secrets.MLFLOW_READER_PASSWORD }}
+      # The host pulls with this run's short-lived token, then logs out.
+      CW_REGISTRY_USER: ${{ github.actor }}
+      CW_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Ansible and its collections
+        run: |
+          uv sync --locked
+          uv run --no-sync ansible-galaxy collection install -r requirements.yml
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+
+      - id: image
+        name: Image to deploy
+        env:
+          GIVEN: ${{ inputs.image }}
+          BUILT: ${{ needs.build.outputs.image }}
+        run: echo "image=${GIVEN:-$BUILT}" >> "$GITHUB_OUTPUT"
+
+      - name: Run deploy.yml
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          EXTRA_VARS: >-
+            {"rollback": ${{ inputs.rollback && 'true' || 'false' }},
+            "check_api": ${{ inputs.check_api && 'true' || 'false' }},
+            "container_port": ${{ inputs.container_port || '8000' }}}
+        run: >-
+          uv run --no-sync ansible-playbook playbooks/deploy.yml
+          --limit ${{ inputs.environment }}
+          --private-key "$RUNNER_TEMP/deploy_key"
+          -e "image=$IMAGE" -e "$EXTRA_VARS"
+
+      - name: Summary
+        if: success()
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          if ${{ inputs.rollback && 'true' || 'false' }}; then
+            echo "Rolled back **${{ inputs.environment }}** to the previous slot." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Deployed \`$IMAGE\` to **${{ inputs.environment }}**." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"

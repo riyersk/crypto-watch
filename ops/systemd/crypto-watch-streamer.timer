@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the crypto-watch live streamer every 5 minutes
+
+[Timer]
+# 2.5 minutes past each 5-minute mark (00:02:30, 00:07:30, ...), giving
+# CoinGecko time to publish the point for the mark that just passed.
+OnCalendar=*:02/5:30
+AccuracySec=1s
+# No catch-up run after downtime: the next regular run fills the gap.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

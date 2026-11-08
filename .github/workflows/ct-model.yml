@@ -1,0 +1,83 @@
+name: ct-model
+
+# Continuous training: retrain, evaluate, validate against production, and
+# deploy the candidate to staging by moving the `staging` alias.
+#
+#   train     model.train (on GPU or CPU) logs to MLflow; if the model beats every
+#             baseline on test macro-F1 it's registered as a new version.
+#   validate  Offline KS test of the candidate's predictions against the
+#             `production` model's on the last week of hours. Pass (or no
+#             production model yet): `staging` moves to the candidate.
+#             Fail, or no candidate: blocked, aliases unchanged.
+#
+# Outputs go to MLflow and the job summary, never to GitHub artifacts.
+
+on:
+  schedule:
+    - cron: "23 7 * * *"  # daily, 07:23 UTC
+  repository_dispatch:
+    types: [drift-detected]  # sent by the drift alert (Week 4)
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Where to train
+        type: choice
+        options: [gpu, cpu]
+        default: gpu
+
+concurrency:
+  group: ct-model
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    uses: ./.github/workflows/train.yml
+    with:
+      # Scheduled and drift-triggered runs use the GPU, which keeps that path exercised.
+      device: ${{ inputs.device || 'gpu' }}
+      register: true
+    secrets: inherit
+
+  validate:
+    name: validate against production
+    needs: train
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 20
+    env:
+      AWS_DEFAULT_REGION: us-east-1
+      # The CI runner reaches MLflow on the ops instance over the VPC.
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
+      MLFLOW_TRACKING_USERNAME: pipeline
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
+      CANDIDATE: ${{ needs.train.outputs.model-version }}
+    steps:
+      - name: Blocked at the evaluation gate?
+        if: env.CANDIDATE == ''
+        run: |
+          {
+            echo "## Blocked at the evaluation gate"
+            echo ""
+            echo "The new model didn't beat every baseline, so nothing was registered and the"
+            echo "aliases are unchanged. The training job's summary has the numbers."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
+
+      - name: Fetch the raw archive
+        run: aws s3 sync s3://crypto-watch-457663127228/raw data/raw --only-show-errors
+
+      - name: KS test and promote to staging
+        run: >-
+          uv run --no-sync python -m model.validate
+          --version "$CANDIDATE" --raw-root data/raw --summary "$GITHUB_STEP_SUMMARY"

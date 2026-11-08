@@ -1,0 +1,36 @@
+[Unit]
+Description=crypto-watch: MLflow tracking server and model registry
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/crypto-watch/ops/mlflow
+Environment=AWS_DEFAULT_REGION=us-east-1
+# MLflow also starts a background task runner (~180 MB) for GenAI features we
+# don't use (scheduled scorers, trace maintenance).
+Environment=MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false
+# Login: users and permissions live in auth.db; the admin account is created
+# from this file on first start (see docs/ops/mlflow.md).
+Environment=MLFLOW_AUTH_CONFIG_PATH=/etc/crypto-watch/mlflow-auth.ini
+# MLFLOW_FLASK_SERVER_SECRET_KEY=... (signs login sessions; chmod 600)
+EnvironmentFile=/etc/crypto-watch/mlflow.env
+# Run metadata and the registry live in SQLite on this instance; model files
+# go to S3 through the server (--serve-artifacts), using the instance role,
+# so clients never need S3 credentials. Listens on all interfaces, but the
+# security group admits only the GPU runner (and later the servers); the
+# login protects every request (see docs/ops/mlflow.md).
+ExecStart=/home/ubuntu/.local/bin/uv run --frozen mlflow server \
+    --app-name basic-auth \
+    --backend-store-uri sqlite:////var/lib/crypto-watch/mlflow/mlflow.db \
+    --artifacts-destination s3://crypto-watch-457663127228/mlflow \
+    --serve-artifacts \
+    --host 0.0.0.0 --port 5000 \
+    --workers 1
+# One worker is plenty for a handful of clients; MLflow's default of 4 Python
+# processes takes memory the CI runner on this instance needs.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
