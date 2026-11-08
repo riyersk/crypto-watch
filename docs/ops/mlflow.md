@@ -110,7 +110,8 @@ All commands run on the ops instance (`ssh crypto-ops`) after this code is on `d
 
 ## Using it
 
-- **From the ops instance and the CI runner** (same machine): `MLFLOW_TRACKING_URI=http://127.0.0.1:5000`, plus a username and password.
+- **From the ops instance:** `MLFLOW_TRACKING_URI=http://127.0.0.1:5000`, plus a username and password.
+- **From the CI runner and GPU instances:** `MLFLOW_TRACKING_URI=http://<ops private IP>:5000` (the `MLFLOW_PRIVATE_URI` variable), with the `pipeline` account.
 - **From your Mac:** open a tunnel, then browse to <http://localhost:5001> (log in as `admin`), or set `MLFLOW_TRACKING_URI=http://localhost:5001`. Port 5001 locally because macOS uses 5000 for AirPlay.
 
   ```bash
@@ -123,6 +124,7 @@ All commands run on the ops instance (`ssh crypto-ops`) after this code is on `d
 
 The server listens on all interfaces, and the ops security group decides who can connect:
 
+- **CI runner** (#53): TCP 5000 from the `crypto-watch-ci` security group, set up in [ci-runner.md](ci-runner.md). It uses the `pipeline` account.
 - **GPU runner** (#40): TCP 5000 from the `crypto-watch-gpu` security group, set up in [gpu.md](gpu.md). It uses the `pipeline` account.
 - **Staging and production** (Week 3): add TCP 5000 from their security groups and give them the `reader` account, through their environment, never baked into an image.
 

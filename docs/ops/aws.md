@@ -9,7 +9,9 @@ One private S3 bucket, `crypto-watch-457663127228`, holds everything that should
 | `mlflow/` | MLflow artifacts (models), once the MLflow server exists |
 
 Access:
-- **Ops instance** (archive job and the GitHub Actions runner): an IAM **role** attached to the instance. No access keys on the server or in GitHub.
+- **Ops instance** (streamer, MLflow, backups): the IAM **role** `crypto-watch-ops`, read and write. No access keys on the server or in GitHub.
+- **CI runner** (`crypto-watch-ci`): its own role, read-only on `dvc/` and `raw/`, plus launching GPU instances ([ci-runner.md](ci-runner.md)).
+- **GPU instances:** their own role, read-only on `raw/` ([gpu.md](gpu.md)).
 - **Your Mac** (`dvc push` during development): `aws login` with your own console user, which gives temporary credentials. No access keys stored locally.
 
 The instance role uses a bucket-scoped policy. Everything below is in region `us-east-1`.
@@ -67,7 +69,7 @@ aws sts get-caller-identity          # should show assumed-role/crypto-watch-ops
 aws s3 ls s3://BUCKET                # empty output, no error
 ```
 
-Because the GitHub Actions runner runs on this instance, CI jobs get the same access automatically.
+The CI runner used to run on this instance and share this role; it now has its own, narrower one ([ci-runner.md](ci-runner.md)).
 
 ## 4. Local development credentials
 
