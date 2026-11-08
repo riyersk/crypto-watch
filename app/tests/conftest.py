@@ -19,18 +19,30 @@ def no_default_model(monkeypatch, tmp_path):
     monkeypatch.delenv("REDIS_URL", raising=False)  # no live features unless a test adds them
     monkeypatch.delenv("FEATURE_MAX_AGE_MINUTES", raising=False)
     monkeypatch.delenv("MODEL_URI", raising=False)
+    monkeypatch.delenv("CHAMPION_URI", raising=False)
+    monkeypatch.delenv("RELOAD_TOKEN", raising=False)
     monkeypatch.setenv("MODEL_CACHE_DIR", str(tmp_path / "model-cache"))
+
+
+def make_artifact(directory: Path, seed: int = 0, nan_weights: bool = False) -> Path:
+    """A tiny untrained model saved in the real artifact format (seed changes its weights)."""
+    torch.manual_seed(seed)
+    n_features = len(FEATURE_COLUMNS)
+    model = RegimeLSTM(LSTMConfig(n_features=n_features, hidden_size=4))
+    if nan_weights:
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.fill_(float("nan"))
+    result = TrainResult(
+        model=model,
+        scaler=Standardizer(mean=(0.0,) * n_features, std=(1.0,) * n_features),
+        metrics={},
+    )
+    config = TrainConfig(seq_len=FIXTURE_SEQ_LEN, hidden_size=4)
+    return save_artifact(result, LabelConfig(), config, directory)
 
 
 @pytest.fixture
 def model_artifact(tmp_path) -> Path:
     """A tiny untrained model saved in the real artifact format."""
-    torch.manual_seed(0)
-    n_features = len(FEATURE_COLUMNS)
-    result = TrainResult(
-        model=RegimeLSTM(LSTMConfig(n_features=n_features, hidden_size=4)),
-        scaler=Standardizer(mean=(0.0,) * n_features, std=(1.0,) * n_features),
-        metrics={},
-    )
-    config = TrainConfig(seq_len=FIXTURE_SEQ_LEN, hidden_size=4)
-    return save_artifact(result, LabelConfig(), config, tmp_path / "artifact")
+    return make_artifact(tmp_path / "artifact")
