@@ -42,7 +42,9 @@ jobs:
 
       - name: Ansible playbooks parse
         working-directory: ansible
-        run: uv run --locked ansible-playbook --syntax-check playbooks/*.yml
+        run: |
+          uv run --locked ansible-galaxy collection install -r requirements.yml
+          uv run --locked ansible-playbook --syntax-check playbooks/*.yml
 
   test:
     name: test
