@@ -81,6 +81,10 @@ MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline \
 - `ct-model.yml` retrains daily, on a drift alert, or by hand: train, evaluation gate, KS test against `production`, then `staging` moves to the new version. See [docs/ops/retraining.md](docs/ops/retraining.md).
 - Locally, `model.train --device cuda` trains on a GPU if PyTorch has one.
 
+## Staging and production
+
+Two hosts run the API, one per environment ([docs/ops/hosts.md](docs/ops/hosts.md)). Ansible configures them (`gh workflow run configure-env.yml --field environment=staging`; see [docs/ops/ansible.md](docs/ops/ansible.md)), with secrets from GitHub Environments.
+
 ## Docker
 
 The image contains only the serving code and its locked dependencies (CPU-only PyTorch on Linux) and runs as a non-root user. The model isn't baked in: either mount it at `MODEL_PATH` (default `/models/model.pt`) or set `MODEL_URI` to load it from the MLflow registry (below). MLflow's client isn't in the image either; serving fetches the model with two REST calls.
