@@ -202,16 +202,17 @@ jobs:
       - name: Open the back-merge PR into develop
         env:
           GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+          VERSION: ${{ needs.production-image.outputs.version }}
           BRANCH: ${{ needs.production-image.outputs.branch }}
         run: |
-          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$BRANCH" --jq .ahead_by)
-          if [ "$ahead" = "0" ]; then
-            echo "$BRANCH has nothing develop doesn't; no back-merge needed" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$BRANCH" \
-            --title "Back-merge $BRANCH into develop" \
-            --body "Brings fixes made on $BRANCH during staging into develop."
-          gh pr merge --repo "$GITHUB_REPOSITORY" "$BRANCH" --auto --merge ||
-            echo "::warning::Couldn't enable auto-merge; merge the back-merge PR by hand once CI passes"
-          echo "Back-merge PR for $BRANCH opened, auto-merging once CI passes" >> "$GITHUB_STEP_SUMMARY"
+          # The release branch may already be gone (GitHub can delete a PR's head
+          # branch on merge), so back-merge from a branch at this main commit,
+          # which contains everything the release branch had.
+          back="back-merge/$VERSION"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$back" -f sha="$GITHUB_SHA" >/dev/null
+          url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$back" \
+            --title "Back-merge $VERSION into develop" \
+            --body "Brings fixes made on $BRANCH during staging into develop.")
+          gh pr merge --repo "$GITHUB_REPOSITORY" "$url" --auto --merge --delete-branch ||
+            echo "::warning::Couldn't enable auto-merge; merge $url by hand once CI passes"
+          echo "Back-merge PR $url opened, auto-merging once CI passes" >> "$GITHUB_STEP_SUMMARY"
