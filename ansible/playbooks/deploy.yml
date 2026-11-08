@@ -1,0 +1,172 @@
+# Blue/green deploy: start the image in the idle slot, check it, switch Nginx to
+# it, and keep the previous slot running for an instant rollback.
+#
+#   uv run ansible-playbook playbooks/deploy.yml -l staging -e image=ghcr.io/...@sha256:...
+#   uv run ansible-playbook playbooks/deploy.yml -l staging -e rollback=true
+#   uv run ansible-playbook playbooks/deploy.yml -l staging \
+#     -e image=nginxdemos/hello:latest -e check_api=false -e container_port=80
+#
+# Needs a host configured by configure_env.yml. See docs/ops/deploy.md.
+- name: Blue/green deploy
+  hosts: staging:production
+  become: true
+  serial: 1
+  vars:
+    slots: {blue: 8001, green: 8002}
+    state_file: /etc/crypto-watch/active-slot
+    upstream_file: /etc/nginx/conf.d/crypto-watch-upstream.conf
+    rollback: false
+    # false for an image that isn't the API (the static-page proof): only
+    # checks that / answers, and passes no settings or model cache.
+    check_api: true
+    container_port: 8000
+    # Staging only, while the streamer hasn't written features yet.
+    allow_stale_features: false
+    memory_limit: 768m
+    registry: ghcr.io
+    registry_user: "{{ lookup('ansible.builtin.env', 'CW_REGISTRY_USER') }}"
+    registry_token: "{{ lookup('ansible.builtin.env', 'CW_REGISTRY_TOKEN') }}"
+    health_retries: 30  # x 4 seconds: the container loads its model at startup
+    health_delay: 4
+
+  tasks:
+    - name: An image is given, unless rolling back
+      ansible.builtin.assert:
+        that: rollback | bool or (image | default('') | length > 0)
+        fail_msg: "Pass -e image=<image@digest>, or -e rollback=true"
+        quiet: true
+
+    - name: Read which slot is live
+      ansible.builtin.slurp:
+        src: "{{ state_file }}"
+      register: active_raw
+      failed_when: false
+
+    - name: Work out the target slot (the idle one; for a rollback, the previous one)
+      ansible.builtin.set_fact:
+        active_slot: "{{ (active_raw.content | b64decode | trim) if active_raw.content is defined else '' }}"
+
+    - name: Target slot and port
+      ansible.builtin.set_fact:
+        target_slot: "{{ 'green' if active_slot == 'blue' else 'blue' }}"
+        target_port: "{{ slots['green' if active_slot == 'blue' else 'blue'] }}"
+        target_container: "crypto-watch-{{ 'green' if active_slot == 'blue' else 'blue' }}"
+
+    - name: A rollback needs a previous slot
+      ansible.builtin.assert:
+        that: active_slot | length > 0
+        fail_msg: "Nothing has been deployed here yet, so there's nothing to roll back to"
+        quiet: true
+      when: rollback | bool
+
+    - name: Start the new image in the {{ target_slot }} slot
+      when: not rollback | bool
+      block:
+        - name: Log in to the registry for this pull
+          community.docker.docker_login:
+            registry_url: "{{ registry }}"
+            username: "{{ registry_user }}"
+            password: "{{ registry_token }}"
+          no_log: true
+          when: registry_token | length > 0
+
+        - name: Run the image in the {{ target_slot }} slot
+          community.docker.docker_container:
+            name: "{{ target_container }}"
+            image: "{{ image }}"
+            pull: always
+            recreate: true
+            state: started
+            restart_policy: unless-stopped
+            published_ports: ["127.0.0.1:{{ target_port }}:{{ container_port }}"]
+            env_file: "{{ app_env_file if check_api | bool else omit }}"
+            volumes: "{{ [model_cache_dir ~ ':/models/cache'] if check_api | bool else omit }}"
+            memory: "{{ memory_limit }}"
+            labels:
+              project: crypto-watch
+              slot: "{{ target_slot }}"
+      always:
+        - name: Log out, so no registry credential stays on the host
+          community.docker.docker_login:
+            registry_url: "{{ registry }}"
+            state: absent
+          when: registry_token | length > 0
+
+    - name: Check the {{ target_slot }} slot before switching
+      block:
+        - name: The slot answers
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ target_port }}{{ '/health' if check_api | bool else '/' }}"
+            return_content: true
+          register: health
+          until: health.status == 200
+          retries: "{{ health_retries }}"
+          delay: "{{ health_delay }}"
+
+        - name: A model is loaded and features are fresh
+          ansible.builtin.assert:
+            that:
+              - health.json.model_version is not none
+              - health.json.features.status == 'fresh' or allow_stale_features | bool
+            fail_msg: >-
+              model {{ health.json.model_version }}, features {{ health.json.features.status }}
+            quiet: true
+          when: check_api | bool
+
+        - name: A live prediction succeeds
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ target_port }}/predict"
+            method: POST
+          when: check_api | bool and not allow_stale_features | bool
+      rescue:
+        - name: Stop the new container; the live slot is untouched
+          community.docker.docker_container:
+            name: "{{ target_container }}"
+            state: stopped
+          when: not rollback | bool
+
+        - name: Fail the deploy
+          ansible.builtin.fail:
+            msg: >-
+              The {{ target_slot }} slot failed its checks; traffic stays on
+              {{ active_slot or 'nothing' }}. See: docker logs {{ target_container }}
+
+    - name: Switch Nginx to the {{ target_slot }} slot, the previous one as backup
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/host/templates/nginx-upstream.conf.j2"
+        dest: "{{ upstream_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        active_port: "{{ target_port }}"
+        backup_port: "{{ slots[active_slot] if active_slot else '' }}"
+
+    - name: Reload Nginx (in-flight requests finish on the old slot)
+      ansible.builtin.shell: nginx -t && systemctl reload nginx
+      changed_when: true
+
+    - name: Record the live slot
+      ansible.builtin.copy:
+        content: "{{ target_slot }}\n"
+        dest: "{{ state_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Traffic through Nginx reaches the new slot
+      ansible.builtin.uri:
+        url: "http://127.0.0.1{{ '/health' if check_api | bool else '/' }}"
+        return_content: true
+      register: through_nginx
+      until: >-
+        through_nginx.status == 200 and
+        (not check_api | bool or through_nginx.json.model_version == health.json.model_version)
+      retries: 5
+      delay: 2
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          {{ target_slot }} (port {{ target_port }}) is live on {{ inventory_hostname }};
+          {{ (active_slot ~ ' is kept for rollback (-e rollback=true)') if active_slot else 'first deploy here' }}

@@ -56,7 +56,17 @@
     group: "{{ app_gid }}"
     mode: "0750"
 
-- name: Nginx site (blue/green upstream comes in deploy.yml)
+- name: Nginx upstream, until the first deploy writes the real one
+  ansible.builtin.template:
+    src: nginx-upstream.conf.j2
+    dest: /etc/nginx/conf.d/crypto-watch-upstream.conf
+    owner: root
+    group: root
+    mode: "0644"
+    force: false  # never overwrite the slot a deploy has switched to
+  notify: Reload nginx
+
+- name: Nginx site, proxying to the live slot
   ansible.builtin.template:
     src: nginx-site.conf.j2
     dest: /etc/nginx/sites-available/crypto-watch

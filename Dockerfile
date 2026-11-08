@@ -24,6 +24,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ---- Runtime stage: just Python, the virtualenv and the serving code ----
 FROM python:3.12-slim
 
+# Links the image in GHCR to this repository, so the repository's workflows
+# (and their short-lived tokens) can pull it.
+LABEL org.opencontainers.image.source="https://github.com/siyer5_ncstate/crypto-watch"
+
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home app
 
