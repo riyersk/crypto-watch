@@ -1,3 +1,5 @@
 # The staging service serves the candidate under test.
 environment_name: staging
 model_alias: staging
+# The production model, loaded alongside the candidate for the shadow test.
+champion_alias: production

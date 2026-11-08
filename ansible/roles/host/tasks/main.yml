@@ -4,9 +4,10 @@
       - ops_private_ip | length > 0
       - redis_password | length > 0
       - mlflow_reader_password | length > 0
+      - reload_token | length > 0
     fail_msg: >-
-      Set CW_OPS_PRIVATE_IP, CW_REDIS_PASSWORD and CW_MLFLOW_READER_PASSWORD
-      (see docs/ops/ansible.md).
+      Set CW_OPS_PRIVATE_IP, CW_REDIS_PASSWORD, CW_MLFLOW_READER_PASSWORD and
+      CW_RELOAD_TOKEN (see docs/ops/ansible.md).
     quiet: true
 
 # Refreshing the package lists changes nothing else, so it also runs in a dry
