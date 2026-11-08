@@ -4,12 +4,12 @@ name: cd-code
 #
 # Push to release/vX.Y.Z or hotfix/vX.Y.Z:
 #   checks (ci-code) -> build the image once, push by digest -> deploy to staging
-#   -> chaos suite (Week 4) -> staging-deploy gate -> the release bot opens a PR
-#   into main and auto-merges it.
+#   -> chaos suite (Week 4) -> staging-deploy gate -> the release token opens a
+#   PR into main and merges it (GitHub requires both checks on that commit).
 # Push to main (that merge):
 #   find the image built for the merged commit -> deploy the same digest to
-#   production -> tag vX.Y.Z and publish a release -> the bot opens a
-#   back-merge PR from the release branch into develop.
+#   production -> tag vX.Y.Z and publish a release -> open a back-merge PR
+#   from the release branch into develop.
 #
 # Nothing is rebuilt after the release branch: production runs the exact
 # image that passed staging. No GitHub artifacts are used.
@@ -114,15 +114,9 @@ jobs:
     needs: [version, build, staging-deploy]
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     steps:
-      - id: bot
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
-          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
-
       - name: Open (or reuse) the PR and enable auto-merge
         env:
-          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
           IMAGE: ${{ needs.build.outputs.image }}
         run: |
@@ -134,8 +128,10 @@ jobs:
               --title "Release $VERSION" \
               --body "Passed staging with \`$IMAGE\`. Merging deploys this exact image to production and tags $VERSION."
           fi
-          # The required checks already passed in this run, so GitHub may refuse
-          # auto-merge ("clean status"); merge directly then.
+          # main's required checks (staging-deploy, chaos-suite) passed earlier in
+          # this run on this commit, and GitHub enforces them for this merge too.
+          # Auto-merge is refused when the PR is already mergeable ("clean
+          # status"); merge directly then.
           gh pr merge --repo "$GITHUB_REPOSITORY" "$branch" --auto --merge ||
             gh pr merge --repo "$GITHUB_REPOSITORY" "$branch" --merge
           echo "PR into main for $branch merged (or auto-merging)" >> "$GITHUB_STEP_SUMMARY"
@@ -192,15 +188,9 @@ jobs:
     needs: [production-image, production]
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     steps:
-      - id: bot
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
-          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
-
       - name: Tag and publish the release
         env:
-          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
           VERSION: ${{ needs.production-image.outputs.version }}
           IMAGE: ${{ needs.production-image.outputs.image }}
         run: |
@@ -211,7 +201,7 @@ jobs:
 
       - name: Open the back-merge PR into develop
         env:
-          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
           BRANCH: ${{ needs.production-image.outputs.branch }}
         run: |
           ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$BRANCH" --jq .ahead_by)

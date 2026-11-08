@@ -3,14 +3,14 @@
 `.github/workflows/cd-code.yml` takes code from a `release/vX.Y.Z` or `hotfix/vX.Y.Z` branch to production, following Gitflow ([CONTRIBUTING.md](../../CONTRIBUTING.md)). The image is built once; production runs the exact digest that passed staging.
 
 ```
-push to release/vX.Y.Z                         push to main (the bot's merge)
+push to release/vX.Y.Z                         push to main (the release merge)
 ──────────────────────                         ──────────────────────────────
 checks       ci-code: lint, tests, regression  production-image  image built for the
 build        image → GHCR, by digest                             merged commit (by digest)
 staging      deploy.yml (blue/green)           production        deploy.yml (blue/green)
 chaos-suite  Week 4 (placeholder now)          release           tag vX.Y.Z + GitHub release,
 staging-deploy  gate                                             back-merge PR → develop
-pr-to-main   release bot opens the PR and merges it
+pr-to-main   opens the PR into main and merges it
 ```
 
 Any failure stops the run, and nothing after it happens: a failed staging deploy leaves staging on its previous slot, and nothing reaches `main`. Fix it on the release branch and push again; the whole run repeats on the new commit.
@@ -19,51 +19,46 @@ Any failure stops the run, and nothing after it happens: a failed staging deploy
 
 | Branch | Rule |
 |---|---|
-| `main` | Only the release bot can change it (the `update` rule, with the bot as the only bypass), only through a PR, merge commits only, no force pushes or deletion. Required checks `staging-deploy` and `chaos-suite`. |
+| `main` | Changes only through a PR, merge commits only, and only when the PR's last commit passed **`staging-deploy`** and **`chaos-suite`**. No force pushes or deletion. No one bypasses these, the pipeline included. |
 | `release/**`, `hotfix/**` | No force pushes; deletion only by repository admins (after the back-merge) |
 | `develop` | PR with the CI checks, as before; the back-merge PR goes through it too |
 
-The bot bypasses `main`'s rules so it can merge, which means GitHub doesn't itself re-check the required checks for the bot. The order of jobs does: the PR is only opened after `staging-deploy` passed in the same run. The rules' real job is that nobody else, including you, can push or merge to `main`.
+Because `staging-deploy` and `chaos-suite` only run on release and hotfix branches, a PR from anywhere else can never satisfy them: in practice only a release or hotfix that passed staging can reach `main`, and GitHub, not the workflow, enforces it.
+
+**Why a token rather than a bot app.** The plan was a GitHub App as a release bot, so that only the bot could merge into `main`. On an Enterprise Managed User account, an app can only be installed on organizations in the enterprise, not on a personal repository like this one. So the pipeline uses a fine-grained token you own (`RELEASE_BOT_TOKEN`), and merges and releases show as yours. The trade: GitHub can't restrict merging to one token, so "only the bot merges" becomes "nobody merges without the staging checks", which GitHub enforces for everyone.
 
 ## Setup
 
-1. **Create the release bot** (a GitHub App): your GitHub profile → Settings → Developer settings → GitHub Apps → New GitHub App.
-   - Name: `crypto-watch-release-bot` (must be unique on GitHub; add a suffix if taken); homepage: the repo URL
-   - Webhook: **off**
-   - Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**, **Workflows: Read and write** (to merge PRs that change workflows); everything else no access
-   - Where can it be installed: **Only on this account**
+1. **Create the release token:** GitHub → your profile → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+   - Name: `crypto-watch-release`; expiration: up to a year (put a reminder in your calendar)
+   - Repository access: **Only select repositories** → `crypto-watch`
+   - Permissions: **Contents: Read and write**, **Pull requests: Read and write**, **Workflows: Read and write** (to merge PRs that change workflows); nothing else
 
-   Create it, note the **App ID**, then **Generate a private key** (downloads a `.pem`). Install it: the app's page → Install App → your account → **Only select repositories** → `crypto-watch`.
-
-2. **Give workflows the bot's identity**, then delete the downloaded key file:
+   Then store it; `gh` waits for you to paste it and press Enter:
 
    ```bash
-   gh variable set RELEASE_BOT_APP_ID --body <App ID>
-   gh secret set RELEASE_BOT_PRIVATE_KEY < ~/Downloads/<app-name>.<date>.private-key.pem
-   rm ~/Downloads/<app-name>.*.private-key.pem
+   gh secret set RELEASE_BOT_TOKEN
    ```
 
-   Workflows exchange it for a token that lasts an hour (`actions/create-github-app-token`).
+   When it expires, generate a new one the same way and set the secret again.
 
-3. **Allow auto-merge** (the back-merge PR waits for CI):
+2. **Allow auto-merge** (the back-merge PR waits for CI):
 
    ```bash
    gh api -X PATCH repos/siyer5_ncstate/crypto-watch -F allow_auto_merge=true >/dev/null
    ```
 
-4. **Rulesets** for `main` and for release/hotfix branches:
+3. **Rulesets** for `main` and for release/hotfix branches:
 
    ```bash
-   APP_ID=<App ID>
-   sed "s/__APP_ID__/$APP_ID/" ops/github/ruleset-main.json |
-     gh api -X POST repos/siyer5_ncstate/crypto-watch/rulesets --input -
+   gh api -X POST repos/siyer5_ncstate/crypto-watch/rulesets --input ops/github/ruleset-main.json
    gh api -X POST repos/siyer5_ncstate/crypto-watch/rulesets --input ops/github/ruleset-release.json
    gh api repos/siyer5_ncstate/crypto-watch/rulesets --jq '.[] | "\(.id)  \(.name)  \(.enforcement)"'
    ```
 
    Take screenshots of both rulesets (repo → Settings → Rules → Rulesets) for the report.
 
-5. **`gh` on the CI runner** (new runners get it from `setup.sh`):
+4. **`gh` on the CI runner** (new runners get it from `setup.sh`):
 
    ```bash
    ssh crypto-ci 'sudo apt-get install -y gh && gh --version | head -1'
@@ -78,7 +73,7 @@ git push -u origin release/v1.0.0
 gh run watch
 ```
 
-Watch the `cd-code` run on the release branch; when the bot merges into `main`, a second `cd-code` run deploys production, tags `v1.0.0` and opens the back-merge PR, which merges itself once CI passes. Then delete the release branch:
+Watch the `cd-code` run on the release branch; when it merges into `main`, a second `cd-code` run deploys production, tags `v1.0.0` and opens the back-merge PR, which merges itself once CI passes. Then delete the release branch:
 
 ```bash
 git push origin --delete release/v1.0.0
@@ -94,6 +89,7 @@ git push origin --delete release/v1.0.0
 ## Troubleshooting
 
 - **"Branch must be release/vX.Y.Z":** the branch name decides the version; rename the branch.
-- **`production-image` can't find the image:** `main`'s newest commit must be the bot's merge commit of a release or hotfix branch; the image tagged `sha-<that branch's last commit>` must exist in GHCR.
-- **The bot can't open or merge the PR:** check the app is installed on this repository with the permissions above, and that `RELEASE_BOT_APP_ID` and `RELEASE_BOT_PRIVATE_KEY` are set.
+- **`production-image` can't find the image:** `main`'s newest commit must be the merge commit of a release or hotfix branch; the image tagged `sha-<that branch's last commit>` must exist in GHCR.
+- **Opening or merging the PR fails with 403 or "Bad credentials":** `RELEASE_BOT_TOKEN` has expired or lacks a permission above; generate a new one and set the secret again.
+- **The merge into `main` is refused:** the PR's last commit must have passed `staging-deploy` and `chaos-suite`; a push to the release branch after those checks starts a new run, and the merge waits for it.
 - **The back-merge PR has conflicts:** resolve them on a branch from the release branch, like any PR into `develop`.
