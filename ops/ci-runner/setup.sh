@@ -12,9 +12,9 @@ RUNNER_NAME=${RUNNER_NAME:-crypto-watch-ci}
 RUNNER_LABELS=${RUNNER_LABELS:-ci}
 
 # Docker for the image build and smoke test, the AWS CLI for S3 and EC2,
-# python3 for the workflow helper scripts.
+# python3 for the workflow helper scripts, gh for the release bot's PRs.
 sudo apt-get update
-sudo apt-get install -y docker.io docker-buildx git curl python3
+sudo apt-get install -y docker.io docker-buildx git curl python3 gh
 sudo snap install aws-cli --classic
 sudo usermod -aG docker "$USER"
 

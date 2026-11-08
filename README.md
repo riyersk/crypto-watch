@@ -83,7 +83,7 @@ MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline \
 
 ## Staging and production
 
-Two hosts run the API, one per environment ([docs/ops/hosts.md](docs/ops/hosts.md)). Ansible configures them (`gh workflow run configure-env.yml --field environment=staging`; see [docs/ops/ansible.md](docs/ops/ansible.md)), with secrets from GitHub Environments. Deploys are blue/green with an instant rollback (`gh workflow run deploy.yml --field environment=staging`; see [docs/ops/deploy.md](docs/ops/deploy.md)).
+Two hosts run the API, one per environment ([docs/ops/hosts.md](docs/ops/hosts.md)). Ansible configures them (`gh workflow run configure-env.yml --field environment=staging`; see [docs/ops/ansible.md](docs/ops/ansible.md)), with secrets from GitHub Environments. Deploys are blue/green with an instant rollback (`gh workflow run deploy.yml --field environment=staging`; see [docs/ops/deploy.md](docs/ops/deploy.md)). Pushing a `release/vX.Y.Z` branch takes it through staging to production automatically ([docs/ops/releases.md](docs/ops/releases.md)).
 
 ## Docker
 
