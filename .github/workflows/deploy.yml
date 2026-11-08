@@ -29,6 +29,8 @@ on:
         type: string
         default: "8000"
   workflow_call:
+    # Every option is declared here with a default: an undeclared input reads
+    # as empty, and GitHub's expressions treat empty as equal to false.
     inputs:
       environment:
         type: string
@@ -36,6 +38,15 @@ on:
       image:
         type: string
         required: true
+      rollback:
+        type: boolean
+        default: false
+      check_api:
+        type: boolean
+        default: true
+      container_port:
+        type: string
+        default: "8000"
     outputs:
       image:
         description: The image that was deployed
@@ -126,7 +137,7 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           EXTRA_VARS: >-
             {"rollback": ${{ inputs.rollback && 'true' || 'false' }},
-            "check_api": ${{ inputs.check_api == false && 'false' || 'true' }},
+            "check_api": ${{ inputs.check_api && 'true' || 'false' }},
             "container_port": ${{ inputs.container_port || '8000' }}}
         run: >-
           uv run --no-sync ansible-playbook playbooks/deploy.yml
