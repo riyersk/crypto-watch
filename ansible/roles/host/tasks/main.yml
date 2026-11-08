@@ -1,0 +1,71 @@
+- name: Settings needed from the environment are present
+  ansible.builtin.assert:
+    that:
+      - ops_private_ip | length > 0
+      - redis_password | length > 0
+      - mlflow_reader_password | length > 0
+    fail_msg: >-
+      Set CW_OPS_PRIVATE_IP, CW_REDIS_PASSWORD and CW_MLFLOW_READER_PASSWORD
+      (see docs/ops/ansible.md).
+    quiet: true
+
+- name: Docker, Nginx, and the Docker SDK the deploy modules use
+  ansible.builtin.apt:
+    name: [docker.io, nginx, python3-docker]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Docker and Nginx run at boot
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [docker, nginx]
+
+- name: Settings directory, readable only by root
+  ansible.builtin.file:
+    path: "{{ app_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: App settings (model, MLflow, Redis), passed to the container as an env file
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: "{{ app_env_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true  # contains passwords; --diff would print them
+
+- name: Model cache, writable by the container's user
+  ansible.builtin.file:
+    path: "{{ model_cache_dir }}"
+    state: directory
+    owner: "{{ app_uid }}"
+    group: "{{ app_gid }}"
+    mode: "0750"
+
+- name: Nginx site (blue/green upstream comes in deploy.yml)
+  ansible.builtin.template:
+    src: nginx-site.conf.j2
+    dest: /etc/nginx/sites-available/crypto-watch
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Our site is enabled
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/crypto-watch
+    dest: /etc/nginx/sites-enabled/crypto-watch
+    state: link
+  notify: Reload nginx
+
+- name: Ubuntu's default site is disabled
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx

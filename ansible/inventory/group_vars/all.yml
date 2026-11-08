@@ -1,0 +1,15 @@
+# Shared by staging and production. Secrets and addresses come from the
+# environment (GitHub Environment secrets in CI), never from the repo.
+ops_private_ip: "{{ lookup('ansible.builtin.env', 'CW_OPS_PRIVATE_IP') }}"
+redis_password: "{{ lookup('ansible.builtin.env', 'CW_REDIS_PASSWORD') }}"
+mlflow_reader_password: "{{ lookup('ansible.builtin.env', 'CW_MLFLOW_READER_PASSWORD') }}"
+
+registered_model: crypto-watch-regime
+coin: bitcoin
+
+app_config_dir: /etc/crypto-watch
+app_env_file: /etc/crypto-watch/app.env
+model_cache_dir: /var/lib/crypto-watch/models
+# The image runs as this uid/gid (see Dockerfile), so the mounted cache must be theirs.
+app_uid: 10001
+app_gid: 10001

@@ -1,0 +1,3 @@
+# The staging service serves the candidate under test.
+environment_name: staging
+model_alias: staging
