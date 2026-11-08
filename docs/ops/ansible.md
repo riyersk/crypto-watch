@@ -35,7 +35,7 @@ On your Mac, from the repo root.
    (cd ansible && uv add ansible-core)
    ```
 
-2. **Create the environments and set the secrets.** The Redis password is read from the ops instance and piped straight in, never printed; `gh` prompts for the MLflow `reader` password (from your password manager):
+2. **Create the environments and set the secrets.** The Redis password is read from the ops instance and piped straight in, never printed; `gh` prompts for the MLflow `reader` password (from your password manager) once per environment: paste it and press Enter.
 
    ```bash
    for env in staging production; do
@@ -43,7 +43,7 @@ On your Mac, from the repo root.
      gh secret set DEPLOY_SSH_KEY --env "$env" < ~/.ssh/crypto-watch-deploy
      ssh crypto-ops "sudo sed -n 's/^requirepass //p' /etc/redis/redis.conf.d-crypto-watch" | tr -d '\n' |
        gh secret set REDIS_PASSWORD --env "$env"
-     gh secret set MLFLOW_READER_PASSWORD --env "$env"     # paste, Enter
+     gh secret set MLFLOW_READER_PASSWORD --env "$env"
    done
    ```
 
@@ -59,22 +59,22 @@ On your Mac, from the repo root.
 
 ## Running it
 
-**From CI** (the normal way):
+**From CI** (the normal way). The first command is a dry run that changes nothing:
 
 ```bash
-gh workflow run configure-env.yml --field environment=staging --field check=true   # dry run
+gh workflow run configure-env.yml --field environment=staging --field check=true
 gh workflow run configure-env.yml --field environment=staging
 gh workflow run configure-env.yml --field environment=production
 gh run watch
 ```
 
-**From your Mac**, through your SSH aliases (useful while developing the playbook):
+**From your Mac**, through your SSH aliases (useful while developing the playbook). `read -s` waits for the MLflow `reader` password: paste it and press Enter.
 
 ```bash
 cd ansible
 export CW_OPS_PRIVATE_IP=<ops private IP>
 export CW_REDIS_PASSWORD=$(ssh crypto-ops "sudo sed -n 's/^requirepass //p' /etc/redis/redis.conf.d-crypto-watch")
-read -s CW_MLFLOW_READER_PASSWORD && export CW_MLFLOW_READER_PASSWORD     # paste, Enter
+read -s CW_MLFLOW_READER_PASSWORD && export CW_MLFLOW_READER_PASSWORD
 uv run ansible-playbook playbooks/configure_env.yml --limit staging --check --diff
 uv run ansible-playbook playbooks/configure_env.yml --limit staging
 ```
