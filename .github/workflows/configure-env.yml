@@ -1,0 +1,68 @@
+name: configure-env
+
+# Configure the staging or production host with Ansible (configure_env.yml):
+# Docker, Nginx, the model cache and the app's settings. Safe to rerun.
+# Setup: docs/ops/ansible.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Host to configure
+        type: choice
+        options: [staging, production]
+      check:
+        description: Dry run (--check --diff); change nothing
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    name: configure ${{ inputs.environment }}
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ansible
+    env:
+      CW_STAGING_HOST: ${{ vars.STAGING_PRIVATE_IP }}
+      CW_PRODUCTION_HOST: ${{ vars.PRODUCTION_PRIVATE_IP }}
+      CW_OPS_PRIVATE_IP: ${{ vars.OPS_PRIVATE_IP }}
+      CW_REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+      CW_MLFLOW_READER_PASSWORD: ${{ secrets.MLFLOW_READER_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Ansible
+        run: uv sync --locked
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+
+      - name: Run configure_env.yml
+        run: >-
+          uv run --no-sync ansible-playbook playbooks/configure_env.yml
+          --limit ${{ inputs.environment }}
+          --private-key "$RUNNER_TEMP/deploy_key"
+          ${{ inputs.check && '--check --diff' || '' }}
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
