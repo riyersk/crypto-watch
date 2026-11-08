@@ -7,7 +7,7 @@
 | Docker, Nginx | from Ubuntu's packages, enabled at boot; plus `python3-docker` for the deploy modules |
 | App settings | `/etc/crypto-watch/app.env` (root only, mode 600): `MODEL_URI` (`@staging` or `@production`), MLflow address and `reader` account, `REDIS_URL`, `MODEL_CACHE_DIR`, `COIN` |
 | Model cache | `/var/lib/crypto-watch/models`, owned by the container's user (uid 10001) |
-| Nginx site | `/nginx-health` returns 200; everything else returns 503 until a container is deployed; Ubuntu's default site off |
+| Nginx site | `/nginx-health` returns 200; everything else goes to the live slot (503 until a container is deployed, see [deploy.md](deploy.md)); Ubuntu's default site off |
 
 Ansible runs from its own locked environment (`ansible/pyproject.toml`), separate from the app's, like the MLflow server. CI checks its lockfile is current and that every playbook parses.
 
@@ -79,10 +79,12 @@ uv run ansible-playbook playbooks/configure_env.yml --limit staging --check --di
 uv run ansible-playbook playbooks/configure_env.yml --limit staging
 ```
 
+**A brand-new host needs a real run first.** In a dry run, Ansible doesn't really install Docker or Nginx, so the later tasks that use them fail with "Could not find the requested service". After the first real run, dry runs work.
+
 **Check a host:**
 
 ```bash
 ssh crypto-staging 'systemctl is-active docker nginx; sudo ls -l /etc/crypto-watch/app.env; curl -s localhost/nginx-health; curl -s localhost/'
 ```
 
-Expect `active` twice, `-rw------- 1 root root`, `ok`, and the 503 message. Run the playbook a second time: the recap should show `changed=0`.
+Expect `active` twice, `-rw------- 1 root root`, `ok`, and a 503 ("No API container is reachable") until the first deploy. Run the playbook a second time: the recap should show `changed=0`.
