@@ -19,6 +19,7 @@ The candidate's progress, as tags on its version:
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -233,6 +234,13 @@ def main(argv: list[str] | None = None) -> int:
     reset_cmd.add_argument("--version", required=True)
     args = parser.parse_args(argv)
 
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
+        print(
+            "Set MLFLOW_TRACKING_URI (and the pipeline login) first; "
+            "see docs/ops/retraining.md, 'Promoting or rolling back by hand'",
+            file=sys.stderr,
+        )
+        return 2
     client = MlflowClient()
     if args.command == "next":
         result = plan(client, args.hours)

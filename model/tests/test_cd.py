@@ -134,7 +134,15 @@ def test_a_check_that_didnt_run_counts_as_failed(tmp_path):
     assert cd.load_result(tmp_path / "missing.json")["status"] == "failed"
 
 
-def test_main_writes_the_plan_and_the_status(candidate, tmp_path):
+def test_main_needs_the_mlflow_address(monkeypatch, capsys):
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+
+    assert cd.main(["next"]) == 2
+    assert "Set MLFLOW_TRACKING_URI" in capsys.readouterr().err
+
+
+def test_main_writes_the_plan_and_the_status(candidate, tracking_uri, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", tracking_uri)
     output, summary = tmp_path / "output", tmp_path / "summary.md"
     result = tmp_path / "health.json"
     result.write_text(json.dumps({"status": "passed", "checks": []}))

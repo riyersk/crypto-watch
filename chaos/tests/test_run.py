@@ -139,3 +139,39 @@ def test_main_restores_staging_after_every_scenario_even_a_failing_one(
     assert [(r["scenario"], r["passed"]) for r in saved] == [("kill-live", True), ("cpu", False)]
     assert saved[1]["error"] == "both slots must be healthy"
     assert "| cpu | **fail** |" in capsys.readouterr().out
+
+
+def test_k6_writes_its_summary_where_the_driver_reads_it(tmp_path, monkeypatch):
+    started = {}
+
+    class Process:
+        def __init__(self, command, **kwargs):
+            started["command"] = command
+
+        def wait(self, timeout=None):
+            # What k6 does with SUMMARY: write the file inside the mounted folder.
+            name = next(a for a in started["command"] if a.startswith("SUMMARY="))
+            inside = name.removeprefix("SUMMARY=/results/")
+            (tmp_path / inside).write_text(json.dumps(k6_summary()))
+            return 0
+
+    monkeypatch.setattr(run.subprocess, "Popen", Process)
+
+    summary = run.Load("http://10.0.0.1", 10, 60, tmp_path, "grafana/k6:1.0.0").wait()
+
+    assert summary.requests == 1000
+    assert f"{tmp_path}:/results" in started["command"]
+
+
+def test_a_missing_k6_summary_is_a_clear_error(tmp_path, monkeypatch):
+    class Process:
+        def __init__(self, command, **kwargs):
+            pass
+
+        def wait(self, timeout=None):
+            return 107
+
+    monkeypatch.setattr(run.subprocess, "Popen", Process)
+
+    with pytest.raises(RuntimeError, match="k6 wrote no summary \\(exit 107\\)"):
+        run.Load("http://10.0.0.1", 10, 60, tmp_path, "grafana/k6:1.0.0").wait()
