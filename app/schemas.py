@@ -14,6 +14,14 @@ class FeatureFreshness(BaseModel):
         default=None, description="Close time of the newest hour in the stored window."
     )
     age_seconds: float | None = Field(default=None, description="Seconds since that hour closed.")
+    store: Literal["ok", "missing", "unavailable", "not_configured"] | None = Field(
+        default=None,
+        description="How the last read from Redis went; the window above is kept in memory "
+        "and served while it's fresh, even when Redis is unavailable.",
+    )
+    store_checked_seconds_ago: float | None = Field(
+        default=None, description="Seconds since the API last read Redis."
+    )
 
 
 class ModelInfo(BaseModel):

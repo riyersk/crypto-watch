@@ -71,6 +71,11 @@ class HttpMetrics:
             "Seconds since the newest hour in the online store closed (NaN when there's none).",
             registry=self.registry,
         )
+        self.online_store_up = Gauge(
+            "online_store_up",
+            "1 when the API's last read from Redis worked (the window is served from memory).",
+            registry=self.registry,
+        )
         self.features_available = Gauge(
             "features_available",
             "1 when the online store returned a window (fresh or stale), else 0.",
