@@ -22,6 +22,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 import numpy as np
+import pandas as pd
 
 from app.live import LiveFeaturesError, coin_from_env, model_input, store_from_env
 from app.models import LoadedModel, ModelLoadError, ModelSource
@@ -40,6 +41,13 @@ DEFAULT_MAX_KS = 0.5
 DEFAULT_MIN_STAT_HOURS = 24
 # A candidate may be this much more one-sided than the champion.
 DEFAULT_SHARE_MARGIN = 0.1
+# The champion is the control: an hour where it took this many times its own
+# median, or failed, was a bad hour for the environment, and is left out.
+DEFAULT_DISTURBED_FACTOR = 3.0
+# The challenger may be this much slower than the champion, hour by hour...
+DEFAULT_LATENCY_RATIO = 1.5
+# ...unless it's so fast that the difference doesn't matter.
+LATENCY_FLOOR_MS = 20.0
 
 
 @dataclass(frozen=True)
@@ -146,6 +154,32 @@ def shares_of(probabilities: list[dict[str, float]]) -> dict[str, float]:
     return {regime: predicted.count(regime) / len(predicted) for regime in REGIMES}
 
 
+def disturbed_hours(records: list[ShadowRecord], factor: float) -> set[pd.Timestamp]:
+    """Hours the environment, not the challenger, was in trouble, judged by the champion.
+
+    Both models are scored in the same process, on the same input, moments
+    apart, so a saturated CPU, swapping or an unreachable dependency hits both.
+    The champion is a known model: an hour where it failed, or took more than
+    ``factor`` times its own median, was a bad hour for the host, whatever the
+    cause, and says nothing about the challenger. Nobody needs to announce it.
+    Without a champion (the first production model) there's no control.
+    """
+    timed = [
+        r.champion.latency_ms
+        for r in records
+        if r.champion.registry_version is not None and r.champion.latency_ms is not None
+    ]
+    if not timed:
+        return set()
+    limit = factor * float(np.median(timed))
+    return {
+        r.bar_time
+        for r in records
+        if r.champion.registry_version is not None
+        and (r.champion.error is not None or (r.champion.latency_ms or 0.0) > limit)
+    }
+
+
 def evaluate(
     records: list[ShadowRecord],
     hours: int = DEFAULT_SHADOW_HOURS,
@@ -154,17 +188,26 @@ def evaluate(
     max_ks: float = DEFAULT_MAX_KS,
     min_stat_hours: int = DEFAULT_MIN_STAT_HOURS,
     share_margin: float = DEFAULT_SHARE_MARGIN,
+    disturbed_factor: float = DEFAULT_DISTURBED_FACTOR,
+    latency_ratio: float = DEFAULT_LATENCY_RATIO,
 ) -> dict:
-    """Judge a challenger's shadow records once there are ``hours`` of them.
+    """Judge a challenger's shadow records once there's enough data to decide.
 
-    Errors and latency are judged on any number of hours. The two statistical
-    checks (class share, KS) need ``min_stat_hours`` scored hours: with 4 pairs
-    a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for
-    every hour is ordinary. Below that they're skipped and say so, so a short
-    (demo) window tests only the operational side.
+    The champion is the control group. Hours where it shows the environment was
+    in trouble are left out (``disturbed_hours``), and the challenger's latency
+    is judged against the champion's in the same hour, so an incident on the
+    host, announced or not, can't decide the test.
+
+    Enough data means ``hours`` usable hours and at least ``min_stat_hours``:
+    the class-share and KS checks mean nothing on fewer (with 4 pairs a KS
+    statistic can only be 0, 0.25, 0.5, 0.75 or 1). Until then the result is
+    ``waiting``: nothing is decided, and the shadow test keeps recording.
     """
-    result: dict = {"records": len(records), "hours": hours}
-    if len(records) < hours:
+    needed = max(hours, min_stat_hours)
+    disturbed = disturbed_hours(records, disturbed_factor)
+    records = [r for r in records if r.bar_time not in disturbed]
+    result: dict = {"records": len(records), "hours": needed, "left_out": len(disturbed)}
+    if len(records) < needed:
         return {**result, "status": "waiting", "checks": []}
     result["first_hour"] = records[0].bar_time.isoformat()
     result["last_hour"] = records[-1].bar_time.isoformat()
@@ -184,12 +227,33 @@ def evaluate(
     if not scored:
         return {**result, "status": "failed", "checks": [asdict(c) for c in checks]}
 
-    p99 = float(np.percentile([r.challenger.latency_ms for r in scored], 99))
-    checks.append(Check("latency", p99 <= max_p99_ms, f"p99 {p99:.1f} ms (limit {max_p99_ms:g})"))
-    result["p99_ms"] = round(p99, 3)
+    # One scoring per hour can't estimate a p99. What it can catch is a model
+    # that's slow all the time: the median, compared hour by hour with the
+    # champion's (same host, same moment), with the SLO as a backstop. The p99
+    # of real requests is the chaos suite's load and the HighLatencyP99 alert.
+    latencies = [r.challenger.latency_ms for r in scored]
+    median, slowest = float(np.median(latencies)), float(np.max(latencies))
+    ratios = [
+        r.challenger.latency_ms / r.champion.latency_ms for r in scored if r.champion.latency_ms
+    ]
+    champion_times = [r.champion.latency_ms for r in scored if r.champion.latency_ms]
+    champion_median = float(np.median(champion_times)) if champion_times else None
+    detail = f"median {median:.1f} ms (SLO {max_p99_ms:g}), slowest {slowest:.1f} ms"
+    # Over the SLO counts against the challenger only where the champion
+    # wasn't: if both were, the host was slow, not the model.
+    passed = median <= max_p99_ms or (champion_median is not None and champion_median > max_p99_ms)
+    if ratios:
+        ratio = float(np.median(ratios))
+        result["latency_ratio"] = round(ratio, 3)
+        detail += f"; {ratio:.2f}x the champion in the same hour (limit {latency_ratio:g}x"
+        detail += f", ignored under {LATENCY_FLOOR_MS:g} ms)"
+        passed = passed and (ratio <= latency_ratio or median <= LATENCY_FLOOR_MS)
+    checks.append(Check("latency", passed, f"{detail} over {len(latencies)} hours"))
+    result["median_ms"] = round(median, 3)
+    result["slowest_ms"] = round(slowest, 3)
 
-    if len(scored) < min_stat_hours:
-        skipped = f"skipped: {len(scored)} hours is too few (needs {min_stat_hours})"
+    if len(scored) < min_stat_hours:  # only when hours failed, which already fails the test
+        skipped = f"skipped: only {len(scored)} hours scored (needs {min_stat_hours})"
         checks += [Check("class_share", True, skipped), Check("ks", True, skipped)]
         return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
@@ -264,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_cmd.add_argument("--max-ks", type=float, default=DEFAULT_MAX_KS)
     evaluate_cmd.add_argument("--min-stat-hours", type=int, default=DEFAULT_MIN_STAT_HOURS)
     evaluate_cmd.add_argument("--share-margin", type=float, default=DEFAULT_SHARE_MARGIN)
+    evaluate_cmd.add_argument("--disturbed-factor", type=float, default=DEFAULT_DISTURBED_FACTOR)
+    evaluate_cmd.add_argument("--latency-ratio", type=float, default=DEFAULT_LATENCY_RATIO)
 
     decide_cmd = commands.add_parser("decide", help="delete a decided challenger's records")
     decide_cmd.add_argument("--challenger", required=True)
@@ -306,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
             args.max_ks,
             args.min_stat_hours,
             args.share_margin,
+            args.disturbed_factor,
+            args.latency_ratio,
         )
         print(json.dumps({"challenger": args.challenger, **result}))
         return 0

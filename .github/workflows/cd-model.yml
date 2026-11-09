@@ -57,6 +57,8 @@ env:
   SHADOW_MAX_KS: ${{ vars.SHADOW_MAX_KS || '0.5' }}
   SHADOW_MIN_STAT_HOURS: ${{ vars.SHADOW_MIN_STAT_HOURS || '24' }}
   SHADOW_SHARE_MARGIN: ${{ vars.SHADOW_SHARE_MARGIN || '0.1' }}
+  SHADOW_DISTURBED_FACTOR: ${{ vars.SHADOW_DISTURBED_FACTOR || '3' }}
+  SHADOW_LATENCY_RATIO: ${{ vars.SHADOW_LATENCY_RATIO || '1.5' }}
   PROMOTION_TIMEOUT_SECONDS: "30"
 
 jobs:
@@ -145,10 +147,11 @@ jobs:
 
       - id: record
         name: Record the result on the model version
-        run: >-
-          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
-          record-check --version "$VERSION" --result "$RUNNER_TEMP/health.json"
-          --status-output "$GITHUB_OUTPUT"
+        # Also into the log (tee), so `gh run view --log` shows the table.
+        run: |
+          uv run --no-sync python -m model.cd record-check --version "$VERSION" \
+            --result "$RUNNER_TEMP/health.json" --status-output "$GITHUB_OUTPUT" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Failed?
         if: steps.record.outputs.status != 'passed'
@@ -185,7 +188,8 @@ jobs:
         name: Read the candidate's progress from MLflow
         run: >-
           uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
-          next --hours "$SHADOW_HOURS" --output "$GITHUB_OUTPUT"
+          next --hours "$SHADOW_HOURS" --min-stat-hours "$SHADOW_MIN_STAT_HOURS"
+          --output "$GITHUB_OUTPUT"
 
   shadow:
     name: evaluate the shadow test
@@ -223,14 +227,16 @@ jobs:
             --hours "$SHADOW_HOURS" --max-p99-ms "$SHADOW_P99_MS" \
             --max-share "$SHADOW_MAX_SHARE" --max-ks "$SHADOW_MAX_KS" \
             --min-stat-hours "$SHADOW_MIN_STAT_HOURS" --share-margin "$SHADOW_SHARE_MARGIN" \
+            --disturbed-factor "$SHADOW_DISTURBED_FACTOR" --latency-ratio "$SHADOW_LATENCY_RATIO" \
             > "$RUNNER_TEMP/shadow.json"
           python3 -c 'import json, sys; print("status=" + json.load(open(sys.argv[1]))["status"])' \
             "$RUNNER_TEMP/shadow.json" >> "$GITHUB_OUTPUT"
 
       - name: Record the result on the model version
-        run: >-
-          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
-          record-shadow --version "$VERSION" --result "$RUNNER_TEMP/shadow.json"
+        # Also into the log (tee), so `gh run view --log` shows the table.
+        run: |
+          uv run --no-sync python -m model.cd record-shadow --version "$VERSION" \
+            --result "$RUNNER_TEMP/shadow.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Only after the result is recorded: the records can't be evaluated again.
       - name: Delete the decided records

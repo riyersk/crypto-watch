@@ -52,13 +52,22 @@ def now() -> str:
     return pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
 
 
-def plan(client: MlflowClient, hours: int = DEFAULT_HOURS, at: pd.Timestamp | None = None) -> Plan:
+def plan(
+    client: MlflowClient,
+    hours: int = DEFAULT_HOURS,
+    at: pd.Timestamp | None = None,
+    min_stat_hours: int = 0,
+) -> Plan:
     """What the hourly run should do for the version staging points to.
 
-    The shadow window is evaluated once ``hours`` have passed since the staging
-    check (when recording started), so the hours before need no SSH at all.
+    The shadow window is evaluated once ``hours`` (at least ``min_stat_hours``,
+    the data the statistical checks need) have passed since the staging check,
+    when recording started, so the hours before need no SSH at all. If the
+    evaluation then finds too few recorded hours, it waits and the next hourly
+    run tries again.
     """
     at = at if at is not None else pd.Timestamp.now(tz="UTC")
+    hours = max(hours, min_stat_hours)
     aliases = client.get_registered_model(REGISTERED_MODEL).aliases
     version, production = aliases.get(STAGING), aliases.get(PRODUCTION)
     if version is None:
@@ -143,18 +152,26 @@ def record_check(client: MlflowClient, version: str, result: dict) -> str:
 def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
     """Tag the shadow test's result once decided; returns the summary."""
     status = result["status"]
+    left_out = (
+        f" {result['left_out']} more left out: the champion showed the host was in trouble"
+        " those hours."
+        if result.get("left_out")
+        else ""
+    )
     if status == "waiting":
         return (
             f"## Shadow test: version {version} waiting\n\n"
-            f"{result.get('records', 0)} of {result.get('hours', '?')} hours recorded so far.\n"
+            f"{result.get('records', 0)} of {result.get('hours', '?')} usable hours so far."
+            f"{left_out}\n"
         )
     tags = {
         "shadow_test": status,
         "shadow_test_at": now(),
         "shadow_hours": str(result.get("records", 0)),
+        "shadow_left_out_hours": str(result.get("left_out", 0)),
         "shadow_vs_production_version": str(result.get("champion") or ""),
     }
-    for key in ("p99_ms", "max_share", "max_ks"):
+    for key in ("median_ms", "slowest_ms", "latency_ratio", "max_share", "max_ks"):
         if key in result:
             tags[f"shadow_{key}"] = str(result[key])
     set_tags(client, version, tags)
@@ -163,7 +180,7 @@ def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
     period = f"{result.get('first_hour')} to {result.get('last_hour')}"
     lines.append(
         f"{result.get('records', 0)} hours, {period}, "
-        f"against {result.get('champion') or 'no production model'}."
+        f"against {result.get('champion') or 'no production model'}.{left_out}"
     )
     lines.append(
         "Promoting to production next."
@@ -217,6 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     next_cmd = commands.add_parser("next", help="print the hourly run's plan as key=value lines")
     next_cmd.add_argument("--hours", type=int, default=DEFAULT_HOURS, help="shadow window")
+    next_cmd.add_argument(
+        "--min-stat-hours", type=int, default=0, help="hours the statistical checks need"
+    )
     next_cmd.add_argument("--output", type=Path, help="append key=value lines here")
     for name in ("record-check", "record-shadow"):
         cmd = commands.add_parser(name)
@@ -243,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     client = MlflowClient()
     if args.command == "next":
-        result = plan(client, args.hours)
+        result = plan(client, args.hours, min_stat_hours=args.min_stat_hours)
         if args.output:
             with args.output.open("a") as out:
                 out.write(result.outputs())

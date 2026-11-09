@@ -174,18 +174,35 @@ def test_without_a_champion_the_ks_check_is_skipped():
     assert "skipped" in {c["name"]: c for c in result["checks"]}["ks"]["detail"]
 
 
-def test_a_short_window_judges_only_errors_and_latency():
+def test_one_slow_hour_doesnt_fail_latency_but_a_slow_model_does():
+    # The real case: 4 hours, one scored while staging's CPUs were saturated.
+    one_slow = records(4)
+    one_slow[2] = ShadowRecord(
+        one_slow[2].bar_time,
+        one_slow[2].recorded_at,
+        ModelScore(CHALLENGER, "sha256:c", one_slow[2].challenger.probabilities, 238.4),
+        one_slow[2].champion,
+    )
+
+    passed = {c["name"]: c for c in checks.evaluate(one_slow, hours=4, min_stat_hours=4)["checks"]}
+    slow = checks.evaluate(records(4, latency=250.0), hours=4, min_stat_hours=4)
+    failed = {c["name"]: c for c in slow["checks"]}
+
+    assert passed["latency"]["passed"]
+    assert "slowest 238.4 ms" in passed["latency"]["detail"]
+    assert not failed["latency"]["passed"]
+
+
+def test_a_short_window_waits_for_enough_data_instead_of_deciding():
     # The real case: 4 hours, the candidate said "flat" every time, and its
     # probabilities sat just above the champion's, so KS was 1.0 on every regime.
     short = records(4, tops=["flat"] * 4, champion_tops=["bearish"] * 4)
 
     result = checks.evaluate(short, hours=4)
 
-    assert result["status"] == "passed"
-    by_name = {c["name"]: c for c in result["checks"]}
-    assert by_name["errors"]["passed"] and by_name["latency"]["passed"]
-    assert by_name["class_share"]["detail"].startswith("skipped: 4 hours is too few")
-    assert by_name["ks"]["detail"].startswith("skipped")
+    assert result["status"] == "waiting"
+    assert result["hours"] == checks.DEFAULT_MIN_STAT_HOURS
+    assert result["checks"] == []
 
 
 def test_a_candidate_as_one_sided_as_the_champion_passes_class_share():
@@ -207,7 +224,7 @@ def test_a_candidate_much_more_one_sided_than_the_champion_fails_class_share():
 
 
 def test_every_hour_failing_is_a_failure():
-    result = checks.evaluate(records(4, errors=4), hours=4)
+    result = checks.evaluate(records(4, errors=4), hours=4, min_stat_hours=4)
 
     assert result["status"] == "failed"
 
@@ -227,7 +244,8 @@ def test_cli_evaluates_then_decides(redis_store, capsys):
     for record in records(3):
         shadow.add("bitcoin", record)
 
-    assert checks.main(["evaluate", "--challenger", CHALLENGER, "--hours", "3"]) == 0
+    args = ["evaluate", "--challenger", CHALLENGER, "--hours", "3", "--min-stat-hours", "3"]
+    assert checks.main(args) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["challenger"] == CHALLENGER
     assert result["status"] == "passed"
@@ -280,3 +298,88 @@ def test_cli_health_reports_a_model_that_wont_load(redis_store, monkeypatch, cap
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "failed"
     assert result["checks"][0]["name"] == "loads"
+
+
+def timed(record: ShadowRecord, challenger_ms: float, champion_ms: float, **errors) -> ShadowRecord:
+    """The same hour with other latencies (and errors: challenger=..., champion=...)."""
+    challenger = ModelScore(
+        CHALLENGER,
+        "sha256:c",
+        None if "challenger" in errors else record.challenger.probabilities,
+        None if "challenger" in errors else challenger_ms,
+        errors.get("challenger"),
+    )
+    champion = ModelScore(
+        "crypto-watch-regime/3",
+        "sha256:p",
+        None if "champion" in errors else record.champion.probabilities,
+        None if "champion" in errors else champion_ms,
+        errors.get("champion"),
+    )
+    return ShadowRecord(record.bar_time, record.recorded_at, challenger, champion)
+
+
+def test_hours_the_champion_shows_were_bad_for_the_host_are_left_out():
+    # Nobody announced it: three hours where both models crawled (a saturated CPU).
+    hours = records(27)
+    for i in (3, 4, 5):
+        hours[i] = timed(hours[i], challenger_ms=900.0, champion_ms=850.0)
+
+    not_yet = checks.evaluate(hours[:26], hours=24)
+    decided = checks.evaluate(hours, hours=24)
+
+    assert (not_yet["status"], not_yet["records"], not_yet["left_out"]) == ("waiting", 23, 3)
+    assert (decided["status"], decided["records"], decided["left_out"]) == ("passed", 24, 3)
+    assert decided["slowest_ms"] < 900
+
+
+def test_an_hour_where_both_models_failed_is_the_environments_fault():
+    hours = records(25)
+    hours[7] = timed(hours[7], 0, 0, challenger="Redis timeout", champion="Redis timeout")
+
+    result = checks.evaluate(hours, hours=24)
+
+    assert result["status"] == "passed"
+    assert result["left_out"] == 1
+
+
+def test_an_hour_where_only_the_challenger_failed_counts_against_it():
+    hours = records(24)
+    hours[7] = timed(hours[7], 0, 2.0, challenger="shape mismatch")
+
+    result = checks.evaluate(hours, hours=24)
+
+    assert result["status"] == "failed"
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == ["errors"]
+
+
+def test_a_challenger_slower_than_the_champion_every_hour_fails_latency():
+    hours = [timed(r, challenger_ms=60.0, champion_ms=30.0) for r in records(24)]
+
+    result = checks.evaluate(hours, hours=24)
+
+    latency = {c["name"]: c for c in result["checks"]}["latency"]
+    assert not latency["passed"]
+    assert "2.00x the champion" in latency["detail"]
+
+
+def test_a_difference_too_small_to_matter_passes():
+    hours = [timed(r, challenger_ms=4.0, champion_ms=2.0) for r in records(24)]
+
+    assert {c["name"]: c for c in checks.evaluate(hours, hours=24)["checks"]}["latency"]["passed"]
+
+
+def test_a_host_slow_all_window_doesnt_fail_a_challenger_as_fast_as_the_champion():
+    hours = [timed(r, challenger_ms=300.0, champion_ms=290.0) for r in records(24)]
+
+    result = checks.evaluate(hours, hours=24)
+
+    assert {c["name"]: c for c in result["checks"]}["latency"]["passed"]
+
+
+def test_over_the_slo_where_the_champion_isnt_fails():
+    hours = [timed(r, challenger_ms=250.0, champion_ms=190.0) for r in records(24)]
+
+    result = checks.evaluate(hours, hours=24, latency_ratio=2.0)
+
+    assert not {c["name"]: c for c in result["checks"]}["latency"]["passed"]
