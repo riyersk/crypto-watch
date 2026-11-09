@@ -371,31 +371,42 @@ def scenario_oom(staging: Staging, args, out: Path) -> Result:
 
 
 def scenario_reboot(staging: Staging, args, out: Path) -> Result:
-    """7. The host reboots: everything comes back without a person, within 5 minutes."""
+    """7. The host reboots: everything comes back without a person, within 5 minutes.
+
+    Measured from the reboot command to the first live /predict served by the
+    *new* boot (a different boot ID): Nginx and the containers answer for a
+    while during shutdown, so an answer alone doesn't mean the host came back.
+    """
     result = Result("reboot")
     precondition(staging, result)
-    probe = Probe(staging.base_url, interval=1.0)
-    probe.start()
+    before = staging.run("boot-id").strip()
     start = time.monotonic()
     staging.run("reboot")
-    time.sleep(10)  # let it go down
+
+    def booted_again() -> bool:
+        return staging.run("boot-id").strip() not in ("", before)
+
+    rebooted = wait_until(booted_again, timeout=REBOOT_S * 2, every=3.0)
     back = None
-    while time.monotonic() - start < REBOOT_S * 2:
-        if staging.predict_ok():
-            back = time.monotonic() - start
-            break
-        time.sleep(2)
-    samples = probe.stop()
-    result.measured["probe"] = {
-        "requests": len(samples),
-        "failed": sum(1 for _, ok in samples if not ok),
-    }
+    serving = rebooted is not None and wait_until(
+        staging.predict_ok, timeout=REBOOT_S * 2, every=1.0
+    )
+    if serving is not None and serving is not False:
+        back = time.monotonic() - start
+    result.measured["boot_id_before"] = before
+    result.check(
+        "rebooted",
+        rebooted is not None,
+        f"the host was up again with a new boot after {rebooted:.0f} s"
+        if rebooted is not None
+        else f"the host still had its old boot ID after {REBOOT_S * 2:.0f} s: it didn't reboot",
+    )
     result.check(
         "back",
         back is not None and back <= REBOOT_S,
-        f"live /predict worked again {back:.0f} s after the reboot (limit {REBOOT_S:.0f} s)"
+        f"live /predict worked again {back:.0f} s after the reboot command (limit {REBOOT_S:.0f} s)"
         if back is not None
-        else f"live /predict didn't work again within {REBOOT_S * 2:.0f} s",
+        else "live /predict didn't work again after the reboot",
     )
     slots = staging.wait(both_slots_healthy, timeout=180)
     result.check(

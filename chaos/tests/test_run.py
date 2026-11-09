@@ -244,3 +244,59 @@ def test_long_details_are_shortened_to_one_line_in_the_table():
     assert "\n" not in row
     assert row.count("x") < 250
     assert "…" in row
+
+
+class RebootingStaging(FakeStaging):
+    """A host whose boot ID changes after `reboot`, `polls` checks later (or never)."""
+
+    def __init__(self, polls: int | None):
+        super().__init__("10.0.0.1")
+        self.boot, self.polls = "boot-1", polls
+
+    def run(self, command, *args, check=True):
+        self.commands.append(command)
+        if command == "boot-id":
+            if self.polls is not None and "reboot" in self.commands:
+                self.polls -= 1
+                if self.polls < 0:
+                    self.boot = "boot-2"
+            return self.boot + "\n"
+        if command == "status":
+            slot = {"state": "running", "restarts": 0, "oom_killed": False, "health": 200}
+            return json.dumps({"live": "blue", "slots": {"blue": slot, "green": slot}})
+        return ""
+
+    def status(self):
+        return json.loads(self.run("status"))
+
+    def predict_ok(self):
+        return True
+
+
+def fast(monkeypatch):
+    monkeypatch.setattr(run.time, "sleep", lambda s: None)
+    monkeypatch.setattr(run, "REBOOT_S", 0.5)
+
+
+def test_reboot_counts_only_once_the_host_has_a_new_boot(monkeypatch):
+    fast(monkeypatch)
+    staging = RebootingStaging(polls=2)
+    staging.wait = lambda condition, timeout: 0.0
+
+    result = run.scenario_reboot(staging, None, None)
+
+    assert result.passed
+    assert staging.commands.count("boot-id") >= 3  # before, then polled until it changed
+
+
+def test_a_host_that_never_reboots_fails(monkeypatch):
+    fast(monkeypatch)
+    staging = RebootingStaging(polls=None)
+    staging.wait = lambda condition, timeout: 0.0
+
+    result = run.scenario_reboot(staging, None, None)
+
+    checks = {c.name: c for c in result.checks}
+    assert not checks["rebooted"].passed
+    assert "didn't reboot" in checks["rebooted"].detail
+    assert not result.passed

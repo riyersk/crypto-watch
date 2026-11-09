@@ -11,6 +11,7 @@
 #   oom-live             make the live container run out of memory (see below)
 #   stress <seconds>     saturate every CPU with stress-ng, as a transient unit
 #   reboot               reboot the host
+#   boot-id              this boot's ID (changes with every boot)
 #   restart-live         restart the live container (docker restart)
 #   reload               POST /reload on the live slot; JSON body, then the HTTP status on the last line
 #   live-health          GET /health from the live slot
@@ -124,6 +125,9 @@ while True:
     sudo systemd-run --unit chaos-stress --collect --quiet \
       stress-ng --cpu 0 --cpu-load 100 --timeout "${seconds}s"
     echo "stress-ng on every CPU for ${seconds}s" >&2
+    ;;
+  boot-id)
+    cat /proc/sys/kernel/random/boot_id
     ;;
   reboot)
     echo "Rebooting $(hostname)" >&2
