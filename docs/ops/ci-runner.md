@@ -152,6 +152,7 @@ GitHub runs this repository's `schedule:` triggers hours late: `ct-model`'s 07:2
 | `crypto-watch-dispatch-ct-model.timer` | `ct-model.yml` (GPU retraining) | Daily at 07:23 UTC |
 | `crypto-watch-dispatch-cd-model.timer` | `cd-model.yml` (shadow evaluation, promotion) | Hourly at :41 |
 | `crypto-watch-dispatch-monitor.timer` | `monitor.yml` (retrain on drift) | Hourly at :52 |
+| `crypto-watch-dispatch-chaos-weekly.timer` | `chaos.yml` with `scenarios=weekly` (every chaos scenario, issue on failure) | Sunday 08:17 UTC |
 
 Each starts `crypto-watch-dispatch@<workflow>.service` (`ops/scheduler/`), which runs `gh workflow run <workflow>.yml --ref develop`. The runs look like manual ones (event `workflow_dispatch`), and every workflow decides what to do from MLflow, Prometheus and the clock, so a run that has nothing to do just says so.
 
@@ -178,7 +179,7 @@ Each starts `crypto-watch-dispatch@<workflow>.service` (`ops/scheduler/`), which
    ```bash
    scp ops/scheduler/crypto-watch-dispatch* crypto-ci:
    ssh crypto-ci 'sudo mv crypto-watch-dispatch* /etc/systemd/system/ && sudo systemctl daemon-reload &&
-     sudo systemctl enable --now crypto-watch-dispatch-ct-model.timer crypto-watch-dispatch-cd-model.timer crypto-watch-dispatch-monitor.timer &&
+     sudo systemctl enable --now crypto-watch-dispatch-ct-model.timer crypto-watch-dispatch-cd-model.timer crypto-watch-dispatch-monitor.timer crypto-watch-dispatch-chaos-weekly.timer &&
      systemctl list-timers "crypto-watch-dispatch*" --no-pager'
    ```
 
