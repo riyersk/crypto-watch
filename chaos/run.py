@@ -186,15 +186,16 @@ class Probe(threading.Thread):
         self.base_url = base_url
         self.interval = interval
         self.samples: list[tuple[float, bool]] = []
-        self._stop = threading.Event()
+        # Not `_stop`: threading.Thread uses that name itself (join() calls it).
+        self._halt = threading.Event()
 
     def run(self) -> None:
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             self.samples.append((time.monotonic(), post_predict(self.base_url, timeout=2.0)))
-            self._stop.wait(self.interval)
+            self._halt.wait(self.interval)
 
     def stop(self) -> list[tuple[float, bool]]:
-        self._stop.set()
+        self._halt.set()
         self.join(timeout=10)
         return self.samples
 
