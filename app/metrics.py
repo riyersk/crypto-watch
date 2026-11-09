@@ -59,6 +59,25 @@ class HttpMetrics:
             registry=self.registry,
         )
 
+        self.shadow_records = Counter(
+            "shadow_records",
+            "Shadow test checks by result: recorded, already_recorded, decided, "
+            "no_features, no_challenger or error.",
+            ["result"],
+            registry=self.registry,
+        )
+        self.shadow_errors = Counter(
+            "shadow_model_errors",
+            "Recorded hours where a model failed to score, by role (challenger or champion).",
+            ["role"],
+            registry=self.registry,
+        )
+        self.shadow_last_bar = Gauge(
+            "shadow_last_bar_timestamp_seconds",
+            "Close of the newest hour the shadow test recorded (Unix time).",
+            registry=self.registry,
+        )
+
         self._model_labels: dict[str, tuple[str, str, str]] = {}
 
     def set_model(self, role: str, version: str, registry_version: str | None, loaded_at) -> None:

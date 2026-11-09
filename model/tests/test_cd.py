@@ -1,0 +1,148 @@
+import json
+
+import pandas as pd
+import pytest
+
+from model import cd
+from model.tests.test_tracking import tracking_uri, trained  # noqa: F401 (fixtures)
+from model.tests.test_validate import NAME, registry, tags  # noqa: F401 (fixtures)
+
+CHECKED = pd.Timestamp("2026-11-09T12:00Z")
+
+
+@pytest.fixture
+def candidate(registry):  # noqa: F811
+    """Version 2 on staging, version 1 in production."""
+    registry.set_registered_model_alias(NAME, "staging", "2")
+    registry.set_registered_model_alias(NAME, "production", "1")
+    return registry
+
+
+def tag(client, **values):
+    for key, value in values.items():
+        client.set_model_version_tag(NAME, "2", key, value)
+
+
+def test_nothing_to_do_without_a_staging_version(registry):  # noqa: F811
+    assert cd.plan(registry).action == "none"
+
+
+def test_nothing_to_do_when_staging_is_already_production(registry):  # noqa: F811
+    registry.set_registered_model_alias(NAME, "staging", "1")
+    registry.set_registered_model_alias(NAME, "production", "1")
+
+    assert cd.plan(registry).action == "none"
+
+
+def test_a_candidate_without_its_staging_check_waits(candidate):
+    result = cd.plan(candidate)
+
+    assert result.action == "none"
+    assert "check-staging" in result.reason
+
+
+def test_a_candidate_that_failed_its_check_is_never_evaluated(candidate):
+    tag(candidate, staging_check="failed", staging_check_at=CHECKED.isoformat())
+
+    assert cd.plan(candidate, at=CHECKED + pd.Timedelta(days=30)).action == "none"
+
+
+def test_the_shadow_window_is_evaluated_once_its_hours_have_passed(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+
+    early = cd.plan(candidate, hours=72, at=CHECKED + pd.Timedelta(hours=70))
+    due = cd.plan(candidate, hours=72, at=CHECKED + pd.Timedelta(hours=72))
+
+    assert early.action == "none"
+    assert "about 2 hours left" in early.reason
+    assert (due.action, due.version, due.production) == ("evaluate", "2", "1")
+
+
+def test_a_passed_shadow_test_is_promoted_once(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+    tag(candidate, shadow_test="passed")
+    assert cd.plan(candidate).action == "promote"
+
+    tag(candidate, promotion="rolled_back")
+    assert cd.plan(candidate).action == "none"
+
+
+def test_a_failed_shadow_test_is_never_promoted(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+    tag(candidate, shadow_test="failed")
+
+    assert cd.plan(candidate).action == "none"
+
+
+def test_record_check_tags_the_result_and_the_failures(candidate):
+    result = {
+        "status": "failed",
+        "checks": [
+            {"name": "loads", "passed": True, "detail": "ok"},
+            {"name": "latency", "passed": False, "detail": "p99 | 300 ms"},
+        ],
+    }
+
+    summary = cd.record_check(candidate, "2", result)
+
+    assert tags(candidate, "2")["staging_check"] == "failed"
+    assert tags(candidate, "2")["staging_check_failed"] == "latency"
+    assert "staging_check_at" in tags(candidate, "2")
+    assert "| latency | **fail** | p99 / 300 ms |" in summary
+
+
+def test_a_waiting_shadow_test_records_nothing(candidate):
+    summary = cd.record_shadow(candidate, "2", {"status": "waiting", "records": 5, "hours": 72})
+
+    assert "shadow_test" not in tags(candidate, "2")
+    assert "5 of 72 hours" in summary
+
+
+def test_a_decided_shadow_test_is_tagged(candidate):
+    result = {
+        "status": "passed",
+        "records": 72,
+        "champion": "crypto-watch-regime/1",
+        "p99_ms": 3.2,
+        "max_share": 0.5,
+        "max_ks": 0.1,
+        "checks": [],
+    }
+
+    cd.record_shadow(candidate, "2", result)
+
+    recorded = tags(candidate, "2")
+    assert recorded["shadow_test"] == "passed"
+    assert recorded["shadow_hours"] == "72"
+    assert recorded["shadow_max_ks"] == "0.1"
+    assert recorded["shadow_vs_production_version"] == "crypto-watch-regime/1"
+
+
+@pytest.mark.parametrize("outcome", ["promoted", "rolled_back", "rollback_failed"])
+def test_record_promotion(candidate, outcome):
+    summary = cd.record_promotion(candidate, "2", "1", outcome)
+
+    assert tags(candidate, "2")["promotion"] == outcome
+    assert outcome.replace("_", " ") in summary
+
+
+def test_a_check_that_didnt_run_counts_as_failed(tmp_path):
+    empty = tmp_path / "empty.json"
+    empty.write_text("")
+
+    assert cd.load_result(empty)["status"] == "failed"
+    assert cd.load_result(tmp_path / "missing.json")["status"] == "failed"
+
+
+def test_main_writes_the_plan_and_the_status(candidate, tmp_path):
+    output, summary = tmp_path / "output", tmp_path / "summary.md"
+    result = tmp_path / "health.json"
+    result.write_text(json.dumps({"status": "passed", "checks": []}))
+
+    assert cd.main(["--summary", str(summary), "next", "--output", str(output)]) == 0
+    assert "action=none" in output.read_text()
+
+    args = ["record-check", "--version", "2", "--result", str(result)]
+    assert cd.main(["--summary", str(summary), *args, "--status-output", str(output)]) == 0
+    assert output.read_text().endswith("status=passed\n")
+    assert "Staging check: version 2 passed" in summary.read_text()

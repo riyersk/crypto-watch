@@ -1,6 +1,6 @@
 # Retraining pipeline
 
-`.github/workflows/ct-model.yml` retrains the model and, if the new version is good enough, deploys it to staging by moving the `staging` alias in the MLflow registry (see [mlflow.md](mlflow.md)).
+`.github/workflows/ct-model.yml` retrains the model and, if the new version is good enough, deploys it to staging by moving the `staging` alias in the MLflow registry (see [mlflow.md](mlflow.md)). `cd-model.yml` then takes it to production ([below](#after-staging-cd-modelyml)).
 
 ```
 trigger ──► train (train.yml) ──► evaluation gate ──► registered version N
@@ -37,9 +37,65 @@ gh api repos/siyer5_ncstate/crypto-watch/dispatches -f event_type=drift-detected
 
 Every outcome is recorded on the model version as tags (`evaluation`, `ks_test`, `ks_max_statistic`, `ks_vs_production_version`) and in the run's job summary. Nothing goes to GitHub artifacts.
 
-## After staging
+## After staging: `cd-model.yml`
 
-Moving `production` follows the staging checks (health check and shadow test, Week 3). Until those exist, promote by hand with `model.promote` once you're satisfied with the staging version. It runs on your Mac and talks to MLflow on the ops instance through an SSH tunnel, using the `pipeline` account (its password is in your password manager, from the MLflow setup).
+`.github/workflows/cd-model.yml` takes the candidate from `staging` to `production`. The checks run on the hosts, inside the app's own image (`app/checks.py`, sent over SSH by `ops/cd-model/`), so they use the serving code and the hosts' access to MLflow and Redis; nothing new is opened to CI.
+
+```
+ct-model moves staging ──► reload staging ──► health check on production's code
+                                                   │ fail              │ pass
+                                                   ▼                   ▼
+                                              blocked       shadow test (72 hours)
+                                                                       │
+                     hourly: window complete? ──► evaluate ──► fail ──► blocked
+                                                     │ pass
+                                                     ▼
+                            production → N, reload ──► /health shows N within 30 s?
+                                                           │ no
+                                                           ▼
+                                             production → previous, reload (rolled back)
+```
+
+1. **Reload staging** (when `ct-model.yml` succeeds, i.e. it moved `staging`): `POST /reload` on staging's live slot, which then serves the candidate and loads the current production model as its champion.
+2. **Model health check**, in a fresh container of **production's** image, the code that would serve the candidate after promotion. It must: load from the registry and pass the load-time sanity check, be the expected version, take the online store's feature columns and window length (`schema`), give valid probabilities on the live window (`outputs`), score a window the same alone, in a batch and twice (`parity`; parity of the features themselves, online vs offline, is the feature store's tests), and stay within p99 latency (200 ms, the SLO) and memory (600 MB of the container's 768 MB). Result: tag `staging_check` (`passed` or `failed`, plus `staging_check_failed` naming the checks).
+3. **Shadow test**: staging records both models' predictions every hour ([redis.md](redis.md#shadow-test-records)); `/metrics` on staging shows `shadow_records_total` (by result), `shadow_model_errors_total` (by model) and `shadow_last_bar_timestamp_seconds`. An hourly run reads the candidate's tags from MLflow and does nothing until the window (72 hours after the staging check) has passed. Then it evaluates the records on staging. Pass needs all of:
+   - no hour where the candidate failed to score
+   - p99 latency within 200 ms
+   - no regime predicted for more than 90% of hours
+   - for each regime, KS statistic against the champion's predictions below 0.5 (looser than the offline 0.3: 72 pairs is a small sample); skipped when there's no production model yet
+
+   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_p99_ms`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
+4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
+
+On any failure the run fails and production is unchanged. Each step's results are in its job summary.
+
+| Trigger | Runs |
+|---|---|
+| `ct-model.yml` completes successfully | steps 1 and 2 |
+| Hourly at :41 | steps 3 and 4, when due |
+| `gh workflow run cd-model.yml --field action=check-staging` | steps 1 and 2, e.g. after moving `staging` by hand |
+| `gh workflow run cd-model.yml` | the hourly step now |
+
+**Limits** are repository variables, so a demo can use a short window without a code change:
+
+| Variable | Default |
+|---|---|
+| `SHADOW_HOURS` | 72 |
+| `SHADOW_P99_MS`, `HEALTH_P99_MS` | 200 |
+| `SHADOW_MAX_SHARE` | 0.9 |
+| `SHADOW_MAX_KS` | 0.5 |
+| `HEALTH_MAX_MEMORY_MB` | 600 |
+
+```bash
+gh variable set SHADOW_HOURS --body 3      # demo
+gh variable delete SHADOW_HOURS            # back to 72
+```
+
+The hourly run checks the window against the time of the staging check, so a shorter window applies to the candidate already on staging too.
+
+### Promoting or rolling back by hand
+
+The pipeline is the normal path. By hand, `model.promote` moves the alias from your Mac, through an SSH tunnel to MLflow, using the `pipeline` account (its password is in your password manager, from the MLflow setup). Then reload production so it serves the new version ([deploy.md](deploy.md#swapping-the-model-without-a-deploy)).
 
 1. **Terminal 1: open the tunnel** and leave it running. It prints nothing; `Ctrl-C` closes it when you're done.
 
@@ -67,7 +123,11 @@ Moving `production` follows the staging checks (health check and shadow test, We
    uv run python -m model.promote --version 3
    ```
 
-The variables last until you close terminal 2. Services that load `models:/crypto-watch-regime@production` pick up the new version when they next start (or reload, Week 3).
+The variables last until you close terminal 2. Production serves the new version once it reloads:
+
+```bash
+ssh crypto-prod 'curl -s -X POST -H "Authorization: Bearer $(sudo sed -n "s/^RELOAD_TOKEN=//p" /etc/crypto-watch/app.env)" localhost/reload; echo'
+```
 
 **Testing the KS path.** The first pipeline run skips the KS test because there's no production model. To see a real comparison, promote that first version with step 3, then run the pipeline again: `gh workflow run ct-model.yml --field device=cpu`.
 
