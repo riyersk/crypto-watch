@@ -199,10 +199,14 @@ while True:
       echo "Filling / with $(( bulk_kb / 1024 )) MB, then the rest" >&2
       sudo fallocate -l "${bulk_kb}K" "$FILL_FILE"
     fi
+    # 1 MB blocks stop with up to 1 MB still free, which a model file fits in;
+    # then 4 KB blocks, appended, until the disk is full.
     sudo -u nobody dd if=/dev/zero of="$FILL_FILE.rest" bs=1M status=none 2>/dev/null || true
+    sudo -u nobody dd if=/dev/zero of="$FILL_FILE.rest" bs=4K oflag=append conv=notrunc \
+      status=none 2>/dev/null || true
     left_kb=$(sudo -u nobody df --output=avail / | tail -1)
     df -h / >&2
-    [ "$left_kb" -lt 1024 ] || { echo "Still ${left_kb} KB free after filling" >&2; exit 4; }
+    [ "$left_kb" -lt 64 ] || { echo "Still ${left_kb} KB free after filling" >&2; exit 4; }
     ;;
   restore)
     # Every step is attempted whatever happened before it; restore fails only
