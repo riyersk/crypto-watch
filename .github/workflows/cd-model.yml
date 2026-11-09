@@ -21,7 +21,9 @@ on:
     workflows: [ct-model]
     types: [completed]
   schedule:
-    - cron: "41 * * * *"  # hourly; hour H's window is in Redis a few minutes after H
+    # Hourly; hour H's window is in Redis a few minutes after H. (A change to this
+    # file on develop makes GitHub read the schedule again, if it ever stops firing.)
+    - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
       action:
