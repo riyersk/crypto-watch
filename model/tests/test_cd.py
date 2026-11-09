@@ -106,7 +106,15 @@ def test_a_waiting_shadow_test_records_nothing(candidate):
     summary = cd.record_shadow(candidate, "2", {"status": "waiting", "records": 5, "hours": 72})
 
     assert "shadow_test" not in tags(candidate, "2")
-    assert "5 of 72 hours" in summary
+    assert "5 of 72 usable hours" in summary
+
+
+def test_the_summary_says_how_many_hours_were_left_out(candidate):
+    waiting = {"status": "waiting", "records": 20, "hours": 24, "left_out": 3}
+
+    summary = cd.record_shadow(candidate, "2", waiting)
+
+    assert "20 of 24 usable hours so far. 3 more left out: the champion showed" in summary
 
 
 def test_a_decided_shadow_test_is_tagged(candidate):
