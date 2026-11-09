@@ -25,7 +25,7 @@ from fastapi import Body, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app import __version__
+from app import commit, release
 from app.live import (
     Freshness,
     LiveFeaturesError,
@@ -37,6 +37,7 @@ from app.live import (
 )
 from app.metrics import HttpMetrics, instrument
 from app.models import LoadedModel, ModelLoadError, ModelSource
+from app.predictions import PredictionLog, PredictionRecorder, enabled_from_env
 from app.predictor import Predictor
 from app.registry import MODEL_URI_ENV, RegistryClient
 from app.schemas import (
@@ -93,14 +94,21 @@ def utc_now() -> pd.Timestamp:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Run the shadow test in the background while the server is up (staging only)."""
-    loop: ShadowLoop | None = application.state.shadow_loop
-    if loop is not None:
+    """Run the background recorders while the server is up.
+
+    The shadow test runs on staging, the prediction log on production.
+    """
+    loops: list[ShadowLoop] = [
+        loop
+        for loop in (application.state.shadow_loop, application.state.prediction_loop)
+        if loop is not None
+    ]
+    for loop in loops:
         loop.start()
     try:
         yield
     finally:
-        if loop is not None:
+        for loop in loops:
             loop.stop()
 
 
@@ -117,7 +125,7 @@ def create_app(
     $MODEL_PATH is used. Without ``online_store``, one is created from
     $REDIS_URL if it's set.
     """
-    application = FastAPI(title="crypto-watch", version=__version__, lifespan=lifespan)
+    application = FastAPI(title="crypto-watch", version=release(), lifespan=lifespan)
     application.add_exception_handler(RequestValidationError, validation_error_response)
 
     model_uri = os.environ.get(MODEL_URI_ENV)
@@ -138,6 +146,7 @@ def create_app(
 
     metrics = HttpMetrics()
     application.state.metrics = metrics
+    metrics.app_info.labels(release(), commit()).set(1)
     instrument(application, metrics)
 
     def install(loaded: LoadedModel | None) -> None:
@@ -186,12 +195,29 @@ def create_app(
         )
         application.state.shadow_loop = ShadowLoop(application.state.shadow, interval_from_env())
 
+    # Production records the served model's prediction for each hour (RECORD_PREDICTIONS).
+    application.state.prediction_log = None
+    application.state.prediction_loop = None
+    if enabled_from_env() and application.state.online_store is not None:
+        application.state.prediction_log = PredictionRecorder(
+            PredictionLog(application.state.online_store.client),
+            application.state.coin,
+            freshness,
+            lambda: application.state.model,
+            clock,
+            metrics,
+        )
+        application.state.prediction_loop = ShadowLoop(
+            application.state.prediction_log, interval_from_env(), name="prediction-log"
+        )
+
     @application.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         live = freshness()
         return HealthResponse(
             status="ok",
-            app_version=__version__,
+            app_version=release(),
+            app_commit=commit(),
             model_version=application.state.model_version,
             model_registry_version=application.state.model_registry_version,
             model_loaded_at=application.state.model.loaded_at if application.state.model else None,
@@ -282,6 +308,9 @@ def create_app(
 
     @application.get("/metrics", include_in_schema=False)
     def prometheus_metrics() -> Response:
+        live = freshness()
+        age = live.age.total_seconds() if live.age is not None else None
+        metrics.set_features(live.status, age)
         return metrics.render()
 
     return application

@@ -1,0 +1,16 @@
+[Unit]
+Description=crypto-watch: score production's logged predictions against what happened
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/opt/crypto-watch
+# REDIS_URL (production's prediction log), from the streamer's settings.
+EnvironmentFile=/etc/crypto-watch/archive.env
+# Reads the local raw archive the streamer keeps; writes metrics for node_exporter.
+ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-default-groups python -m model.accuracy \
+    --coin bitcoin --root /var/lib/crypto-watch/raw \
+    --textfile /var/lib/node_exporter/textfile/crypto_watch_accuracy.prom
+TimeoutStartSec=10min

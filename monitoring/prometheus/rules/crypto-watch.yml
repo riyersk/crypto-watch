@@ -1,0 +1,140 @@
+# Alert rules for staging and production (docs/ops/monitoring.md). Every series
+# from the API has an `env` label (staging or production) from the targets file.
+groups:
+  - name: crypto-watch
+    rules:
+      - alert: TargetDown
+        expr: up{job="crypto-watch"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.env }}: Prometheus can't scrape /metrics"
+          description: The host, Nginx or every API container is down.
+
+      - alert: NoModelLoaded
+        expr: up{job="crypto-watch"} == 1 unless on (instance) model_info{role="serving"}
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.env }}: the API is up but serves no model"
+          description: The model failed to load at startup; /predict returns 503.
+
+      - alert: FeaturesStale
+        expr: features_age_seconds > 4500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: live features are {{ $value | humanizeDuration }} old"
+          description: >-
+            The newest stored hour closed more than 75 minutes ago, so live /predict
+            returns 503. Check the streamer on the ops instance.
+
+      - alert: FeaturesUnavailable
+        expr: features_available == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: no live features from Redis"
+          description: Redis is unreachable from this host, or holds no window.
+
+      - alert: HighErrorRate
+        expr: >-
+          sum by (env) (rate(http_requests_total{job="crypto-watch", status=~"5..", route!="/metrics"}[5m]))
+          / sum by (env) (rate(http_requests_total{job="crypto-watch", route!="/metrics"}[5m]))
+          > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: {{ $value | humanizePercentage }} of requests fail"
+          description: More than 5% of requests returned 5xx over the last 10 minutes.
+
+      - alert: HighLatencyP99
+        expr: >-
+          histogram_quantile(0.99,
+            sum by (env, le) (rate(http_request_duration_seconds_bucket{job="crypto-watch", route="/predict"}[5m])))
+          > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: /predict p99 is {{ $value | humanizeDuration }}"
+          description: The latency SLO is 200 ms at p99.
+
+      - alert: ShadowTestErrors
+        expr: increase(shadow_model_errors_total{role="challenger"}[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the candidate failed to score in the shadow test"
+          description: The shadow test will fail the candidate; see the staging logs.
+
+      - alert: ShadowTestStalled
+        expr: >-
+          shadow_last_bar_timestamp_seconds > 0
+          and time() - shadow_last_bar_timestamp_seconds > 3 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the shadow test hasn't recorded an hour in 3 hours"
+          description: Usually stale features; the candidate's window waits until hours are recorded again.
+
+  - name: model-accuracy
+    rules:
+      - alert: ModelBelowBaseline
+        expr: >-
+          crypto_watch_macro_f1{predictor="model"}
+          < ignoring (predictor) crypto_watch_macro_f1{predictor="persistence"}
+          and ignoring (predictor) crypto_watch_resolved_hours >= 72
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the model's 7-day macro-F1 is below persistence"
+          description: >-
+            On the last 7 days of resolved hours, predicting that the last 6 hours' regime
+            repeats has scored better than the model for a day. Consider retraining.
+
+      - alert: AccuracyJobStale
+        expr: time() - crypto_watch_accuracy_last_run_timestamp_seconds > 3 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: The delayed-accuracy job hasn't run in 3 hours
+          description: "Check: systemctl status crypto-watch-accuracy.timer on the ops instance."
+
+      - alert: PredictionLogStalled
+        expr: >-
+          crypto_watch_logged_predictions > 0
+          and time() - crypto_watch_newest_resolved_timestamp_seconds > 12 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: No production prediction has resolved in 12 hours
+          description: Production stopped logging predictions (stale features or no model) or the archive stopped updating.
+
+  - name: ops-instance
+    rules:
+      - alert: OpsMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="ops"} / node_memory_MemTotal_bytes{job="ops"} < 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The ops instance has {{ $value | humanizePercentage }} of its memory available"
+          description: The streamer, Redis, MLflow, Prometheus and Grafana share 4 GB.
+
+      - alert: OpsDiskLow
+        expr: >-
+          node_filesystem_avail_bytes{job="ops", mountpoint="/"}
+          / node_filesystem_size_bytes{job="ops", mountpoint="/"} < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The ops instance's disk has {{ $value | humanizePercentage }} free"
+          description: The raw archive, MLflow's database and Prometheus's data are on it.

@@ -24,7 +24,8 @@ class ModelInfo(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
-    app_version: str
+    app_version: str = Field(description="Release the image was built as (e.g. v1.3.0).")
+    app_commit: str = Field(default="unknown", description="Git commit the image was built from.")
     model_version: str | None
     model_registry_version: str | None = Field(
         default=None, description="Registered model and version (name/version), if loaded by alias."

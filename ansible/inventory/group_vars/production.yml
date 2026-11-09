@@ -1,3 +1,5 @@
 # The production service serves the promoted model.
 environment_name: production
 model_alias: production
+# Log the served model's prediction for each hour, for the delayed-accuracy job (#88).
+record_predictions: true

@@ -1,0 +1,10 @@
+[Unit]
+Description=Score production's predictions hourly
+
+[Timer]
+# 10 past each hour: after the streamer's run at 07:30 has stored the hour that just closed.
+OnCalendar=*:10:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

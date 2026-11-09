@@ -75,6 +75,7 @@ jobs:
         run: |
           repo="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker buildx build --push --tag "$repo:sha-$GITHUB_SHA" \
+            --build-arg "APP_VERSION=sha-$GITHUB_SHA" --build-arg "APP_COMMIT=$GITHUB_SHA" \
             --metadata-file "$RUNNER_TEMP/build.json" .
           digest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/build.json")
           echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
