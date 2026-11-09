@@ -189,3 +189,47 @@ def test_the_probe_records_samples_until_stopped(monkeypatch):
 
     assert [ok for _, ok in samples[:3]] == [True, False, True]
     assert not probe.is_alive()
+
+
+def test_groups_expand_in_order_without_repeats():
+    assert run.expand(["kill-live", "release"])[:2] == ["kill-live", "cpu"]
+    assert run.expand(["release"]) == run.GROUPS["release"]
+    weekly = run.expand(["weekly"])
+    assert weekly[: len(run.GROUPS["release"])] == run.GROUPS["release"]
+    assert weekly[-3:] == ["bad-model", "breaking-point", "reboot"]
+    assert len(weekly) == len(set(weekly))
+    assert set(weekly) == set(run.SCENARIOS)
+
+
+def test_the_release_gate_leaves_out_the_slow_and_disruptive_scenarios():
+    assert not {"reboot", "breaking-point", "bad-model"} & set(run.GROUPS["release"])
+
+
+def test_model_swap_is_judged_against_its_slo():
+    fast, slow, refused = run.Result("a"), run.Result("b"), run.Result("c")
+
+    run.judge_swap(fast, 200, 12.0)
+    run.judge_swap(slow, 200, 45.0)
+    run.judge_swap(refused, 422, 3.0)
+
+    assert [fast.passed, slow.passed, refused.passed] == [True, False, False]
+
+
+def test_main_accepts_a_group(tmp_path, monkeypatch):
+    staging = FakeStaging("10.0.0.1")
+    monkeypatch.setattr(run, "Staging", lambda host: staging)
+    ran = []
+
+    def record(name):
+        def scenario(staging, args, out):
+            ran.append(name)
+            return run.Result(name)
+
+        return scenario
+
+    for name in run.SCENARIOS:
+        monkeypatch.setitem(run.SCENARIOS, name, record(name))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    assert run.main(["--host", "10.0.0.1", "--out", str(tmp_path), "release"]) == 0
+    assert ran == run.GROUPS["release"]

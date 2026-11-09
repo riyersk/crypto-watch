@@ -8,7 +8,8 @@ Faults injected into **staging** under load, each judged against the SLOs. Produ
 | `chaos/host.sh` | Runs on the staging host over SSH (`ops/cd-model/on-host.sh`, deploy key): status, the faults, restore. **Refuses to run unless the host serves `@staging`** |
 | `chaos/k6/load.js` | Load with k6 (Docker image `grafana/k6:1.0.0`): live `/predict` at a fixed rate plus `/health`, through Nginx. A fixed arrival rate means a slow server can't hide behind fewer requests: requests k6 couldn't start in time are counted as dropped |
 | Probe | A live `/predict` every quarter second from the runner, to time outages |
-| `.github/workflows/chaos.yml` | Runs the suite on the CI runner, by hand for now |
+| `chaos/bad_model.py` | Scenario 10: the real training code with the training step sabotaged, checked against the model gates |
+| `.github/workflows/chaos.yml` | Runs the suite on the CI runner: the **release gate** (called by `cd-code.yml`; its result is `main`'s required `chaos-suite` check), the **weekly** run (a timer on the CI runner), or by hand |
 
 ## Objectives
 
@@ -19,6 +20,7 @@ Faults injected into **staging** under load, each judged against the SLOs. Produ
 | Failover | the longest outage a client sees is under 10 s | the probe |
 | Recovery | a crashed or OOM-killed container serves again within 30 s | host status (restart count, `/health`) |
 | Reboot | live `/predict` works again within 5 minutes of a host reboot | the probe |
+| Model swap | `/reload` completes within 30 s | the `/reload` call |
 
 ## Scenarios
 
@@ -28,9 +30,21 @@ Faults injected into **staging** under load, each judged against the SLOs. Produ
 | 5 | `cpu` | `stress-ng` on every CPU for 70 s of a 90 s load | availability and p99 hold; no request dropped |
 | 6 | `oom` | Fill the live container's 768 MB memory limit, with its main process made the kernel's first choice to kill (as if the app itself leaked; otherwise the kernel would only kill the helper filling memory) | availability and failover hold; killed, restarted and serving within 30 s |
 | 7 | `reboot` | Reboot the staging host | live `/predict` works again within 5 minutes, and both slots come back, with nobody doing anything |
+| 2 | `corrupt-model` | Overwrite the live model's cached copy with garbage and block MLflow, then `POST /reload` | `/reload` refuses (422, "still serving"), live `/predict` keeps answering with the same model; once MLflow is back, `/reload` repairs the cache within 30 s |
+| 3 | `registry-partition` | Block MLflow (`iptables`), restart the live container | it starts from its cached model and serves the same version; the standby slot covers the restart |
+| 4 | `redis-partition` | Block Redis | live `/predict` answers 503 within the 5 s Redis timeout (plus 2 s), `/health` says `unavailable`, and it recovers within 30 s of Redis being reachable |
+| 8 | `network` | 2 s of added latency to the ops instance (`tc netem`), then 20% packet loss, each for 45 s of load | availability and p99 hold (see below) |
+| 9 | `broken-release` | Deploy an image that isn't the API (`busybox`) to staging with the real playbook | the deploy fails its checks, the live slot never changes, availability holds; the live image is then deployed again to restore the standby slot |
+| 10 | `bad-model` | Train with the training step replaced by an untrained model (random weights), through the real pipeline code | the evaluation gate refuses to register it; registered anyway (tagged `chaos`), the offline KS test against production blocks it; no alias moves; the forced version is deleted |
+| 11 | `disk-full` | Delete the live model's cached copy, fill the disk, `POST /reload` | `/reload` refuses (422) because the model can't be written, serving goes on; with space again, `/reload` works within 30 s |
 | | `breaking-point` | No fault: load in steps (5, 10, 20, 40, 80, 160 `/predict` per second, 45 s each) until a step misses the SLO | reports the highest rate one t3.small serves within the SLO |
 
-Scenarios 2, 3, 4 and 8 to 11 come with #91.
+| Group | Scenarios | When |
+|---|---|---|
+| `release` | 1, 5, 6, 2, 3, 4, 8, 9, 11 | every release and hotfix push (`cd-code.yml`), after staging is deployed; about 20 minutes; staging serves throughout |
+| `weekly` | all of `release`, then 10, the breaking point and 7 | Sunday 08:17 UTC, from a timer on the CI runner ([ci-runner.md](ci-runner.md#scheduled-workflows)); the reboot takes staging down for minutes, so it's never in the release gate |
+
+A failure fails the run; for the release gate that's `main`'s required `chaos-suite` check, so the release doesn't reach production. The release gate and the weekly run also open an issue (label `area: chaos`) with the results table.
 
 **What to expect, and why:**
 
@@ -38,15 +52,20 @@ Scenarios 2, 3, 4 and 8 to 11 come with #91.
 - **A request in flight when the container dies can fail.** Nginx retries a request on the standby slot only if it couldn't reach the live one; a `POST /predict` that had already reached the dying container isn't retried, because Nginx doesn't resend non-idempotent requests. The availability objective allows for those few.
 - **CPU credits.** A t3.small runs at full speed on CPU credits. Short stress tests are fine; repeated long ones can drain the credits and make later results look worse than they would be.
 - **The reboot takes staging down.** Staging is one instance, so traffic stops until it's back. The test is that it comes back without a person. It runs weekly, not as a release gate.
+- **The network scenario is strict on purpose.** Every live `/predict` reads the window from Redis, so 2 s of latency to the ops instance makes each request about 2 s slower, well past the 200 ms objective, even though the window only changes once an hour. If it fails, that's a real finding about the design (one fix: keep the window in memory for a few seconds), not a flaw in the test.
+- **The full disk leaves root its reserve.** It fills what non-root users can write (the app runs as uid 10001), so the system's own services keep running; the fill file is removed as soon as the scenario ends.
+- **The bad model checks two of the three model gates.** The shadow test judges a candidate already on staging; a model the first two gates stop never gets there.
+
+**Not tested, and why.** A corrupted feature window in Redis: staging and production read the same Redis key, so it can't be injected without affecting production (unit tests cover malformed windows). DNS failure: everything connects by private IP. Failures of the shared ops instance and of a GPU mid-training are exercises run by hand, not part of this suite.
 
 ## Running it
 
 Once, after merging: `gh workflow run configure-env.yml --field environment=staging` installs `stress-ng` on staging.
 
 ```bash
-gh workflow run chaos.yml                                         # kill-live, cpu and oom
-gh workflow run chaos.yml --field scenarios="reboot"
-gh workflow run chaos.yml --field scenarios="breaking-point"
+gh workflow run chaos.yml                                         # the release gate's set
+gh workflow run chaos.yml --field scenarios="kill-live oom"       # any scenarios
+gh workflow run chaos.yml --field scenarios="weekly"              # everything
 gh run watch
 ```
 

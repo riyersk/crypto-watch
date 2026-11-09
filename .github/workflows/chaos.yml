@@ -1,20 +1,42 @@
 name: chaos
 
 # The chaos suite against staging (chaos/, docs/ops/chaos.md): inject a fault
-# under load, measure, judge against the SLOs, restore. By hand for now; the
-# release gate and the weekly run come with #91.
+# under load, measure, judge against the SLOs, restore.
+#
+#   release  called by cd-code.yml for every release and hotfix push, after
+#            staging is deployed; its result is main's required chaos-suite check
+#   weekly   everything, including the host reboot, the breaking point and the
+#            bad model; started by a timer on the CI runner (docs/ops/ci-runner.md)
+#   by hand  gh workflow run chaos.yml --field scenarios="kill-live oom"
+#
+# A failure blocks the release and, with open_issue, opens an issue with the results.
 
 on:
+  workflow_call:
+    inputs:
+      scenarios:
+        type: string
+        default: release
+      rate:
+        type: string
+        default: "10"
+      open_issue:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       scenarios:
-        description: "Space-separated: kill-live cpu oom reboot breaking-point"
+        description: "Scenario names, or a group: release, weekly"
         type: string
-        default: kill-live cpu oom
+        default: release
       rate:
         description: /predict requests per second during each scenario
         type: string
         default: "10"
+      open_issue:
+        description: Open an issue with the results if anything fails
+        type: boolean
+        default: false
 
 concurrency:
   group: chaos  # one run at a time: scenarios share staging
@@ -22,19 +44,43 @@ concurrency:
 
 permissions:
   contents: read
+  packages: read   # broken-release redeploys the live image from GHCR
+  issues: write    # a failure opens an issue
 
 jobs:
   chaos:
     name: chaos suite on staging
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     environment: staging
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       STAGING_HOST: ${{ vars.STAGING_PRIVATE_IP }}
       SCENARIOS: ${{ inputs.scenarios }}
       RATE: ${{ inputs.rate }}
+      AWS_DEFAULT_REGION: us-east-1
+      # bad-model uses MLflow (pipeline account), as ct-model does.
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
+      MLFLOW_TRACKING_USERNAME: pipeline
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
+      # broken-release runs the deploy playbook; the host pulls with this run's token.
+      CW_REGISTRY_USER: ${{ github.actor }}
+      CW_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies (the model code and Ansible)
+        run: |
+          uv sync --locked --no-group dev
+          uv sync --locked --directory ansible
+          uv run --no-sync --directory ansible ansible-galaxy collection install -r requirements.yml
+
+      - name: Fetch the raw archive (for bad-model)
+        if: contains(inputs.scenarios, 'weekly') || contains(inputs.scenarios, 'bad-model')
+        run: aws s3 sync s3://crypto-watch-457663127228/raw data/raw --only-show-errors
 
       - name: Deploy key
         env:
@@ -44,9 +90,24 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
           echo "DEPLOY_KEY=$RUNNER_TEMP/deploy_key" >> "$GITHUB_ENV"
 
-      - name: Run the scenarios
+      - id: run
+        name: Run the scenarios
         # SCENARIOS is split into words on purpose; chaos.run accepts only known names.
-        run: python3 -m chaos.run --host "$STAGING_HOST" --rate "$RATE" $SCENARIOS
+        run: >-
+          python3 -m chaos.run --host "$STAGING_HOST" --rate "$RATE"
+          --out "$RUNNER_TEMP/chaos" $SCENARIOS
+
+      - name: Open an issue with the results
+        if: failure() && steps.run.conclusion == 'failure' && inputs.open_issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          summary=$(cat "$RUNNER_TEMP"/chaos/*/summary.md)
+          gh issue create --repo "$GITHUB_REPOSITORY" --label "area: chaos" \
+            --title "Chaos suite failed on staging ($GITHUB_REF_NAME, $(date -u +%Y-%m-%d))" \
+            --body "$summary
+
+          Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
       - name: Remove the deploy key
         if: always()

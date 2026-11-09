@@ -11,7 +11,19 @@
 #   oom-live             make the live container run out of memory (see below)
 #   stress <seconds>     saturate every CPU with stress-ng, as a transient unit
 #   reboot               reboot the host
-#   restore              undo everything: stop stress, start any stopped slot container
+#   restart-live         restart the live container (docker restart)
+#   reload               POST /reload on the live slot; JSON body, then the HTTP status on the last line
+#   live-health          GET /health from the live slot
+#   live-image           the image the live slot runs
+#   corrupt-cache        overwrite the live model's cached copy with garbage
+#   drop-cache           delete the live model's cached copy (it must be downloaded again)
+#   block <port>         drop staging's traffic to the ops instance on <port> (5000 MLflow, 6379 Redis)
+#   netem delay <ms> | netem loss <percent>
+#                        degrade staging's traffic to the ops instance (tc netem)
+#   fill-disk            fill the root file system for everyone but root (who keeps
+#                        ext4's reserved 5%, so the system itself keeps running)
+#   restore              undo everything: stress, firewall rules, netem, the fill file,
+#                        and start any stopped slot container
 set -euo pipefail
 
 ENV_FILE=/etc/crypto-watch/app.env
@@ -24,10 +36,33 @@ if ! sudo grep -q '^MODEL_URI=.*@staging$' "$ENV_FILE"; then
   exit 3
 fi
 
-command=${1:?usage: host.sh status|kill-live|oom-live|stress <s>|reboot|restore}
+command=${1:?usage: host.sh <command> [args] (see the top of this file)}
 shift
 
+CHAOS_TAG=crypto-watch-chaos
+FILL_FILE=/var/tmp/crypto-watch-chaos-fill
+CACHE_DIR=/var/lib/crypto-watch/models
+
 live_slot() { sudo cat "$SLOT_FILE"; }
+live_port() { echo "${PORTS[$(live_slot)]}"; }
+# The ops instance's private IP, from the MLflow address in the app's settings.
+ops_ip() { sudo sed -n 's#^MLFLOW_TRACKING_URI=http://\([0-9.]*\):.*#\1#p' "$ENV_FILE"; }
+egress_if() { ip route get "$(ops_ip)" | sed -n 's/.* dev \([^ ]*\).*/\1/p'; }
+live_model_file() {
+  # The cached model.pt of the version the live slot serves (name/version from /health).
+  local version
+  version=$(curl -s --max-time 5 "http://127.0.0.1:$(live_port)/health" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["model_registry_version"] or "")')
+  [ -n "$version" ] || { echo "The live slot reports no registry version" >&2; exit 4; }
+  echo "$CACHE_DIR/$version/model.pt"
+}
+unblock_all() {
+  local chain rule
+  for chain in DOCKER-USER OUTPUT; do
+    sudo iptables -S "$chain" 2>/dev/null | grep -- "$CHAOS_TAG" | sed 's/^-A/-D/' |
+      while read -r rule; do eval "sudo iptables $rule"; done
+  done
+}
 container() { echo "crypto-watch-$1"; }
 
 status() {
@@ -92,8 +127,74 @@ while True:
     echo "Rebooting $(hostname)" >&2
     sudo systemd-run --on-active=2 --quiet systemctl reboot
     ;;
+  restart-live)
+    echo "Restarting $(container "$(live_slot)")" >&2
+    sudo docker restart "$(container "$(live_slot)")" >/dev/null
+    ;;
+  reload)
+    token=$(sudo sed -n 's/^RELOAD_TOKEN=//p' "$ENV_FILE")
+    curl -s --max-time 120 -w '\n%{http_code}\n' -X POST -H "Authorization: Bearer $token" \
+      "http://127.0.0.1:$(live_port)/reload"
+    ;;
+  live-health)
+    curl -s --max-time 10 "http://127.0.0.1:$(live_port)/health"
+    ;;
+  live-image)
+    sudo docker inspect --format '{{.Config.Image}}' "$(container "$(live_slot)")"
+    ;;
+  corrupt-cache)
+    file=$(live_model_file)
+    echo "Corrupting $file" >&2
+    head -c 4096 /dev/urandom | sudo tee "$file" >/dev/null
+    ;;
+  drop-cache)
+    file=$(live_model_file)
+    echo "Deleting $file" >&2
+    sudo rm -f "$file"
+    ;;
+  block)
+    port=${1:?block <port>}
+    ip=$(ops_ip)
+    echo "Dropping traffic to $ip:$port" >&2
+    # Containers' traffic is forwarded (DOCKER-USER); the host's own goes through OUTPUT.
+    for chain in DOCKER-USER OUTPUT; do
+      sudo iptables -I "$chain" -p tcp -d "$ip" --dport "$port" -j DROP \
+        -m comment --comment "$CHAOS_TAG"
+    done
+    ;;
+  netem)
+    kind=${1:?netem delay <ms> | netem loss <percent>}
+    value=${2:?netem delay <ms> | netem loss <percent>}
+    dev=$(egress_if)
+    case "$kind" in
+      delay) impairment="delay ${value}ms" ;;
+      loss) impairment="loss ${value}%" ;;
+      *) echo "netem delay|loss" >&2; exit 2 ;;
+    esac
+    sudo tc qdisc del dev "$dev" root 2>/dev/null || true
+    # Only traffic to the ops instance is impaired: SSH from the CI runner and
+    # the load itself are untouched.
+    sudo tc qdisc add dev "$dev" root handle 1: prio
+    sudo tc qdisc add dev "$dev" parent 1:3 handle 30: netem $impairment
+    sudo tc filter add dev "$dev" protocol ip parent 1:0 prio 3 u32 \
+      match ip dst "$(ops_ip)/32" flowid 1:3
+    echo "netem $impairment on $dev to $(ops_ip)" >&2
+    ;;
+  fill-disk)
+    # "avail" is what non-root users (the app runs as uid 10001) may still
+    # write; filling all but 16 KB of it leaves no room for a model file.
+    free_kb=$(df --output=avail / | tail -1)
+    fill_kb=$(( free_kb - 16 ))
+    [ "$fill_kb" -gt 0 ] || { echo "The disk is already full" >&2; exit 4; }
+    echo "Filling / with $(( fill_kb / 1024 )) MB" >&2
+    sudo fallocate -l "${fill_kb}K" "$FILL_FILE"
+    df -h / >&2
+    ;;
   restore)
     sudo systemctl stop chaos-stress.service 2>/dev/null || true
+    unblock_all
+    sudo tc qdisc del dev "$(egress_if)" root 2>/dev/null || true
+    sudo rm -f "$FILL_FILE"
     for slot in blue green; do
       name=$(container "$slot")
       if [ "$(sudo docker inspect --format '{{.State.Status}}' "$name" 2>/dev/null)" = exited ]; then

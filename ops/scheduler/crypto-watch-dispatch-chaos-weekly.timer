@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the weekly chaos run
+
+[Timer]
+# Sunday 08:17 UTC (3:17 AM Eastern): the reboot takes staging down for minutes.
+OnCalendar=Sun *-*-* 08:17:00 UTC
+Unit=crypto-watch-dispatch-chaos-weekly.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,16 @@
+# Starts the weekly chaos run (every scenario, including the host reboot, the
+# breaking point and the bad model), opening an issue if anything fails.
+# Same token and throwaway user as crypto-watch-dispatch@.service.
+[Unit]
+Description=crypto-watch: start the weekly chaos run on GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/crypto-watch-dispatch.env
+DynamicUser=yes
+Environment=HOME=/tmp GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1
+ExecStart=/usr/bin/gh workflow run chaos.yml --repo siyer5_ncstate/crypto-watch --ref develop \
+    -f scenarios=weekly -f open_issue=true
+TimeoutStartSec=2min
