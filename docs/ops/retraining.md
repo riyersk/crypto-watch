@@ -84,6 +84,8 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | `SHADOW_P99_MS`, `HEALTH_P99_MS` | 200 |
 | `SHADOW_MAX_SHARE` | 0.9 |
 | `SHADOW_MAX_KS` | 0.5 |
+| `SHADOW_MIN_STAT_HOURS` | 24 |
+| `SHADOW_SHARE_MARGIN` | 0.1 |
 | `HEALTH_MAX_MEMORY_MB` | 600 |
 
 ```bash
@@ -92,6 +94,24 @@ gh variable delete SHADOW_HOURS            # back to 72
 ```
 
 The hourly run checks the window against the time of the staging check, so a shorter window applies to the candidate already on staging too.
+
+Short windows: the class-share and KS checks need 24 scored hours (`SHADOW_MIN_STAT_HOURS`) to mean anything. With 4 pairs a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for every hour is ordinary, so below that they're skipped and the summary says so: a short demo window tests errors and latency only. Class share also compares with the champion: a candidate fails only if its most-predicted regime is above 90% **and** more than 10 points (`SHADOW_SHARE_MARGIN`) above the champion's share of it, since being as one-sided as the model already serving isn't a regression.
+
+### Testing a version again
+
+A version that failed or passed its shadow test is decided: its tags record the result, and the shadow test won't record it again. To run it through again (after changing the checks, say):
+
+1. **Forget its results in MLflow** (from your Mac, with the tunnel and `pipeline` login from the next section): `uv run python -m model.cd reset --version 7`. It removes only the pipeline's tags (`staging_check*`, `shadow_*`, `promotion*`).
+2. **Let the shadow test record it again**, on the ops instance:
+
+   ```bash
+   set -a; . /etc/crypto-watch/archive.env; set +a
+   PW=${REDIS_URL#redis://:}; PW=${PW%@*}
+   redis-cli --no-auth-warning -a "$PW" srem crypto-watch:shadow:bitcoin:decided crypto-watch-regime/7
+   unset PW
+   ```
+
+3. **Start it again**: `gh workflow run cd-model.yml --field action=check-staging`. The window starts from this staging check.
 
 ### Promoting or rolling back by hand
 

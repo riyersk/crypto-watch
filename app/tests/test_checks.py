@@ -142,7 +142,7 @@ def test_waits_until_the_window_is_complete():
 
 
 def test_a_candidate_like_the_champion_passes():
-    result = checks.evaluate(records(12), hours=12)
+    result = checks.evaluate(records(12), hours=12, min_stat_hours=12)
 
     assert result["status"] == "passed"
     assert result["champion"] == "crypto-watch-regime/3"
@@ -156,22 +156,54 @@ def test_a_candidate_like_the_champion_passes():
     [
         ({"errors": 1}, "errors"),
         ({"latency": 500.0}, "latency"),
-        ({"tops": ["flat"] * 12}, "class_share"),
+        ({"tops": ["flat"] * 12, "champion": False}, "class_share"),
         ({"champion_tops": ["flat"] * 12}, "ks"),
     ],
 )
 def test_each_check_can_block(kwargs, failing):
-    result = checks.evaluate(records(12, **kwargs), hours=12)
+    result = checks.evaluate(records(12, **kwargs), hours=12, min_stat_hours=12)
 
     assert result["status"] == "failed"
     assert [c["name"] for c in result["checks"] if not c["passed"]] == [failing]
 
 
 def test_without_a_champion_the_ks_check_is_skipped():
-    result = checks.evaluate(records(12, champion=False), hours=12)
+    result = checks.evaluate(records(12, champion=False), hours=12, min_stat_hours=12)
 
     assert result["status"] == "passed"
     assert "skipped" in {c["name"]: c for c in result["checks"]}["ks"]["detail"]
+
+
+def test_a_short_window_judges_only_errors_and_latency():
+    # The real case: 4 hours, the candidate said "flat" every time, and its
+    # probabilities sat just above the champion's, so KS was 1.0 on every regime.
+    short = records(4, tops=["flat"] * 4, champion_tops=["bearish"] * 4)
+
+    result = checks.evaluate(short, hours=4)
+
+    assert result["status"] == "passed"
+    by_name = {c["name"]: c for c in result["checks"]}
+    assert by_name["errors"]["passed"] and by_name["latency"]["passed"]
+    assert by_name["class_share"]["detail"].startswith("skipped: 4 hours is too few")
+    assert by_name["ks"]["detail"].startswith("skipped")
+
+
+def test_a_candidate_as_one_sided_as_the_champion_passes_class_share():
+    mostly_flat = ["flat"] * 22 + ["bearish"] * 2
+    result = checks.evaluate(records(24, tops=["flat"] * 24, champion_tops=mostly_flat), hours=24)
+
+    by_name = {c["name"]: c for c in result["checks"]}
+    assert by_name["class_share"]["passed"]
+    assert "the champion's 92%" in by_name["class_share"]["detail"]
+
+
+def test_a_candidate_much_more_one_sided_than_the_champion_fails_class_share():
+    balanced = ["flat"] * 12 + ["bearish"] * 6 + ["bullish"] * 6
+    result = checks.evaluate(records(24, tops=["flat"] * 24, champion_tops=balanced), hours=24)
+
+    by_name = {c["name"]: c for c in result["checks"]}
+    assert not by_name["class_share"]["passed"]
+    assert result["status"] == "failed"
 
 
 def test_every_hour_failing_is_a_failure():
