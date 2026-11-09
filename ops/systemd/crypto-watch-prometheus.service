@@ -1,0 +1,26 @@
+[Unit]
+Description=crypto-watch: Prometheus (scrapes staging and production)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+# Config and alert rules come from the repo checkout; the targets (the hosts'
+# private IPs) from /etc/prometheus/crypto-watch-targets.yml (docs/ops/monitoring.md).
+# Listens on all interfaces for the CI runner's drift check; the security group
+# admits only the CI runner. No --web.enable-lifecycle: nobody can stop it over HTTP.
+ExecStart=/usr/local/bin/prometheus \
+    --config.file=/opt/crypto-watch/monitoring/prometheus/prometheus.yml \
+    --storage.tsdb.path=/var/lib/prometheus \
+    --storage.tsdb.retention.time=15d \
+    --web.listen-address=0.0.0.0:9090
+# Reread the config and rules (after git pull): sudo systemctl reload crypto-watch-prometheus
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+# The ops instance (4 GB) also runs the streamer, Redis and MLflow.
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

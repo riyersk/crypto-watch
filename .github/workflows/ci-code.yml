@@ -46,6 +46,17 @@ jobs:
           uv run --locked ansible-galaxy collection install -r requirements.yml
           uv run --locked ansible-playbook --syntax-check playbooks/*.yml
 
+      # Same Prometheus version as the ops instance (docs/ops/monitoring.md);
+      # checking the config also checks the alert rules it loads.
+      - name: Prometheus config and alert rules are valid
+        run: >-
+          docker run --rm --entrypoint promtool
+          -v "$PWD/monitoring/prometheus:/config:ro"
+          prom/prometheus:v3.5.3 check config /config/prometheus.yml
+
+      - name: Grafana dashboard is generated from its source
+        run: python3 monitoring/grafana/build_dashboard.py --check
+
   test:
     name: test
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
