@@ -21,6 +21,7 @@ on:
 permissions:
   contents: read
   packages: write  # push the image; hosts pull it with the run's token
+  issues: write    # the chaos suite opens an issue when it fails
 
 concurrency:
   group: cd-code-${{ github.ref }}
@@ -88,15 +89,28 @@ jobs:
       image: ${{ needs.build.outputs.image }}
     secrets: inherit
 
+  chaos:
+    needs: staging
+    uses: ./.github/workflows/chaos.yml
+    with:
+      scenarios: release
+      open_issue: true
+    secrets: inherit
+
+  # main's required check is named chaos-suite; a called workflow's job is
+  # named "chaos / ...", so this job carries the name and the result.
   chaos-suite:
     name: chaos-suite
-    needs: staging
+    needs: chaos
+    if: ${{ !cancelled() && needs.chaos.result != 'skipped' }}
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     steps:
-      - name: Chaos suite (Week 4)
+      - name: The chaos suite passed on staging
+        env:
+          RESULT: ${{ needs.chaos.result }}
         run: |
-          echo "Placeholder: chaos.yml (6 fault scenarios under load, SLO checks) runs here in Week 4 and must pass." \
-            >> "$GITHUB_STEP_SUMMARY"
+          echo "Chaos suite: $RESULT" >> "$GITHUB_STEP_SUMMARY"
+          test "$RESULT" = success
 
   staging-deploy:
     name: staging-deploy

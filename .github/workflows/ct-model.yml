@@ -13,10 +13,10 @@ name: ct-model
 # Outputs go to MLflow and the job summary, never to GitHub artifacts.
 
 on:
-  schedule:
-    - cron: "23 7 * * *"  # daily, 07:23 UTC
+  # Daily at 07:23 UTC by a timer on the CI runner (ops/scheduler/): GitHub ran
+  # this repository's `schedule:` about 7 hours late. Without inputs, it trains on the GPU.
   repository_dispatch:
-    types: [drift-detected]  # sent by the drift alert (Week 4)
+    types: [drift-detected]  # sent by monitor.yml on sustained input drift
   workflow_dispatch:
     inputs:
       device:

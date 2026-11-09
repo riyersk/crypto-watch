@@ -127,6 +127,25 @@ def test_a_model_with_nan_outputs_is_rejected(tmp_path, mlflow_server, reload_to
     assert "non-finite" in response.json()["detail"]
 
 
+def test_a_full_disk_rejects_the_new_model_and_keeps_serving(
+    tmp_path, mlflow_server, reload_token, monkeypatch
+):
+    mlflow_server.point("3", "run3", make_artifact(tmp_path / "v3", seed=3).read_bytes())
+    client = TestClient(registry_app(mlflow_server))
+    serving = client.get("/health").json()["model_registry_version"]
+    mlflow_server.point("4", "run4", make_artifact(tmp_path / "v4", seed=4).read_bytes())
+    # The new version can't be written to the cache (chaos scenario 11: disk full).
+    blocked = tmp_path / "not-a-directory"
+    blocked.write_text("")
+    monkeypatch.setenv("MODEL_CACHE_DIR", str(blocked))
+
+    response = client.post("/reload", headers=AUTH)
+
+    assert response.status_code == 422
+    assert "still serving" in response.json()["detail"]
+    assert client.get("/health").json()["model_registry_version"] == serving
+
+
 def test_a_damaged_cached_copy_is_downloaded_again(tmp_path, mlflow_server, reload_token):
     mlflow_server.point("3", "run3", make_artifact(tmp_path / "v3", seed=3).read_bytes())
     client = TestClient(registry_app(mlflow_server))

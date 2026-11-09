@@ -20,9 +20,9 @@
   check_mode: false
   changed_when: false
 
-- name: Docker, Nginx, and the Docker SDK the deploy modules use
+- name: Docker, Nginx, the Docker SDK the deploy modules use, and stress-ng for the chaos suite
   ansible.builtin.apt:
-    name: [docker.io, nginx, python3-docker]
+    name: [docker.io, nginx, python3-docker, stress-ng]
     state: present
 
 - name: Docker and Nginx run at boot

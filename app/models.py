@@ -96,7 +96,9 @@ class ModelSource:
             ref = ModelRef.parse(self.uri)
             client = self.registry()
             fetched = fetch_model(ref, client, cache_dir_from_env())
-        except (ValueError, RegistryError) as err:
+        except (ValueError, RegistryError, OSError) as err:
+            # OSError: the cache can't be written (e.g. a full disk). The
+            # current model keeps serving rather than /reload failing with 500.
             raise ModelLoadError(str(err)) from err
 
         try:
@@ -108,7 +110,7 @@ class ModelSource:
             fetched.path.unlink(missing_ok=True)
             try:
                 fetched = fetch_model(ref, client, cache_dir_from_env())
-            except RegistryError as fetch_err:
+            except (RegistryError, OSError) as fetch_err:
                 raise ModelLoadError(f"{err}; refetch failed: {fetch_err}") from fetch_err
             predictor = _load_checked(fetched.path)
 

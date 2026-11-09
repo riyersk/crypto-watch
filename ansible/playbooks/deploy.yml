@@ -82,6 +82,9 @@
             env_file: "{{ app_env_file if check_api | bool else omit }}"
             volumes: "{{ [model_cache_dir ~ ':/models/cache'] if check_api | bool else omit }}"
             memory: "{{ memory_limit }}"
+            # No swap on top: a container that runs out of memory is killed and
+            # restarted at once, instead of slowing the whole host down.
+            memory_swap: "{{ memory_limit }}"
             labels:
               project: crypto-watch
               slot: "{{ target_slot }}"

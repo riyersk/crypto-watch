@@ -1,0 +1,21 @@
+# Starts one workflow (the instance name, e.g. crypto-watch-dispatch@cd-model)
+# on develop. Started by the timers next to this file; see docs/ops/ci-runner.md.
+#
+# GitHub runs this repository's `schedule:` triggers hours late, so the
+# workflows have no schedule of their own: these timers are the schedule.
+[Unit]
+Description=crypto-watch: start the %i workflow on GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# GH_TOKEN: a fine-grained token for this repository with only Actions read
+# and write (start workflows). Root-only; systemd passes it to this process alone.
+EnvironmentFile=/etc/crypto-watch-dispatch.env
+# A throwaway user, so nothing else on this machine (CI jobs run as ubuntu)
+# can read the token from this process.
+DynamicUser=yes
+Environment=HOME=/tmp GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1
+ExecStart=/usr/bin/gh workflow run %i.yml --repo siyer5_ncstate/crypto-watch --ref develop
+TimeoutStartSec=2min

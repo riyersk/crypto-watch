@@ -539,7 +539,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Scrape status (1 = up)",
+      "title": "Scrape status and Redis reachable from the API (1 = up)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -557,8 +557,19 @@
             "uid": "prometheus"
           },
           "expr": "up{job=\"crypto-watch\", env=~\"$env\"}",
-          "legendFormat": "{{env}}",
+          "legendFormat": "{{env}} scrape",
           "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "online_store_up{job=\"crypto-watch\", env=~\"$env\"}",
+          "legendFormat": "{{env}} Redis",
+          "refId": "B",
           "instant": false,
           "range": true
         }
@@ -783,6 +794,137 @@
         "overrides": []
       },
       "id": 15
+    },
+    {
+      "type": "timeseries",
+      "title": "Input drift: KS vs training data (dashed: thresholds)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "crypto_watch_feature_drift_ks",
+          "legendFormat": "{{feature}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "crypto_watch_feature_drift_threshold",
+          "legendFormat": "{{feature}} threshold",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "id": 16
+    },
+    {
+      "type": "timeseries",
+      "title": "Input drift: consecutive hours over the threshold",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "crypto_watch_feature_drift_hours",
+          "legendFormat": "{{feature}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "crypto_watch_drift_required_hours",
+          "legendFormat": "alert at",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "id": 17
     }
   ]
 }

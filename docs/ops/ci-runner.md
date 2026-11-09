@@ -142,3 +142,56 @@ A t3.medium running all the time is about $30 a month plus its 30 GB disk (~$2.4
 - **Jobs queued, nothing running:** `gh api repos/siyer5_ncstate/crypto-watch/actions/runners --jq '.runners[] | {name, status, busy, labels: [.labels[].name]}'`. If `crypto-watch-ci` is offline, check `ssh crypto-ci 'journalctl -u "actions.runner.*" -n 40 --no-pager'` and restart with `ssh crypto-ci 'cd ~/actions-runner && sudo ./svc.sh stop; sudo ./svc.sh start'`.
 - **A job ended with exit code 137:** it was killed, almost always for memory. `ssh crypto-ci 'journalctl -k | grep -i "killed process"'` shows what.
 - **MLflow unreachable from a job:** check the ops security group still allows port 5000 from `crypto-watch-ci`, and that `MLFLOW_PRIVATE_URI` is the ops instance's private IP.
+
+## Scheduled workflows
+
+GitHub runs this repository's `schedule:` triggers hours late: `ct-model`'s 07:23 UTC run started around 14:10 UTC on consecutive days, and the hourly `cd-model` and `monitor` schedules never started on the day they were added. GitHub only promises schedules on a best-effort basis. So the workflows have no `schedule:` of their own; timers on this instance start them with `gh workflow run`, on time:
+
+| Timer | Starts | When |
+|---|---|---|
+| `crypto-watch-dispatch-ct-model.timer` | `ct-model.yml` (GPU retraining) | Daily at 07:23 UTC |
+| `crypto-watch-dispatch-cd-model.timer` | `cd-model.yml` (shadow evaluation, promotion) | Hourly at :41 |
+| `crypto-watch-dispatch-monitor.timer` | `monitor.yml` (retrain on drift) | Hourly at :52 |
+| `crypto-watch-dispatch-chaos-weekly.timer` | `chaos.yml` with `scenarios=weekly` (every chaos scenario, issue on failure) | Sunday 08:17 UTC |
+
+Each starts `crypto-watch-dispatch@<workflow>.service` (`ops/scheduler/`), which runs `gh workflow run <workflow>.yml --ref develop`. The runs look like manual ones (event `workflow_dispatch`), and every workflow decides what to do from MLflow, Prometheus and the clock, so a run that has nothing to do just says so.
+
+**The token.** Starting a workflow needs a GitHub token, so this is the one token stored on a machine. It's limited to that: a fine-grained token for this repository only, with **Actions: Read and write** and nothing else (it can start, cancel and re-run workflow runs; it can't read or change code, secrets or settings). It's in `/etc/crypto-watch-dispatch.env` (root only), and the service runs as a throwaway user (`DynamicUser=yes`), so CI jobs on this machine (which run as `ubuntu`) can't read it.
+
+### Setup
+
+1. **Create the token** at <https://github.com/settings/personal-access-tokens/new>:
+   - Name `crypto-watch-dispatch`, expiration at the end of the course
+   - Resource owner: your account; Repository access: **Only select repositories** → `crypto-watch`
+   - Repository permissions: **Actions: Read and write** (Metadata: Read is added automatically). Nothing else.
+
+2. **Store it on the CI runner** (from your Mac, in the repo). `read -s` takes the token without showing it; it goes straight into the root-only file:
+
+   ```bash
+   read -s DISPATCH_TOKEN
+   printf 'GH_TOKEN=%s\n' "$DISPATCH_TOKEN" | ssh crypto-ci \
+     'sudo install -m 600 /dev/null /etc/crypto-watch-dispatch.env && sudo tee /etc/crypto-watch-dispatch.env >/dev/null'
+   unset DISPATCH_TOKEN
+   ```
+
+3. **Install the timers** (from your Mac, in the repo):
+
+   ```bash
+   scp ops/scheduler/crypto-watch-dispatch* crypto-ci:
+   ssh crypto-ci 'sudo mv crypto-watch-dispatch* /etc/systemd/system/ && sudo systemctl daemon-reload &&
+     sudo systemctl enable --now crypto-watch-dispatch-ct-model.timer crypto-watch-dispatch-cd-model.timer crypto-watch-dispatch-monitor.timer crypto-watch-dispatch-chaos-weekly.timer &&
+     systemctl list-timers "crypto-watch-dispatch*" --no-pager'
+   ```
+
+   The list shows each timer's next run.
+
+4. **Check one** by starting `monitor` now (it does nothing unless drift is firing):
+
+   ```bash
+   ssh crypto-ci 'sudo systemctl start crypto-watch-dispatch@monitor.service && journalctl -u crypto-watch-dispatch@monitor.service -n 3 --no-pager'
+   gh run list --workflow monitor.yml --limit 1
+   ```
+
+   The journal shows `Created workflow_dispatch event for monitor.yml`, and the run appears on GitHub.
+
+**When the token expires**, the services fail (`journalctl -u 'crypto-watch-dispatch@*'` shows HTTP 401): create a new one and repeat step 2. To pause the schedule, `sudo systemctl stop crypto-watch-dispatch-<workflow>.timer`.

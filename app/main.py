@@ -29,10 +29,11 @@ from app import commit, release
 from app.live import (
     Freshness,
     LiveFeaturesError,
-    check_freshness,
+    WindowCache,
     coin_from_env,
     max_age_from_env,
     model_input,
+    refresh_from_env,
     store_from_env,
 )
 from app.metrics import HttpMetrics, instrument
@@ -94,13 +95,18 @@ def utc_now() -> pd.Timestamp:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Run the background recorders while the server is up.
+    """Run the background loops while the server is up.
 
-    The shadow test runs on staging, the prediction log on production.
+    The window cache everywhere; the shadow test on staging, the prediction log
+    on production.
     """
     loops: list[ShadowLoop] = [
         loop
-        for loop in (application.state.shadow_loop, application.state.prediction_loop)
+        for loop in (
+            application.state.window_loop,
+            application.state.shadow_loop,
+            application.state.prediction_loop,
+        )
         if loop is not None
     ]
     for loop in loops:
@@ -173,13 +179,18 @@ def create_app(
     application.state.coin = coin_from_env()
     application.state.max_feature_age = max_age_from_env()
 
+    window_cache = WindowCache(
+        application.state.online_store, application.state.coin, refresh_from_env()
+    )
+    application.state.window_cache = window_cache
+    application.state.window_loop = (
+        ShadowLoop(window_cache, window_cache.refresh_seconds, name="window-cache")
+        if application.state.online_store is not None and window_cache.refresh_seconds > 0
+        else None
+    )
+
     def freshness() -> Freshness:
-        return check_freshness(
-            application.state.online_store,
-            application.state.coin,
-            clock(),
-            application.state.max_feature_age,
-        )
+        return window_cache.freshness(clock(), application.state.max_feature_age)
 
     # The shadow test needs a champion to compare with, so it runs on staging only.
     application.state.shadow = None
@@ -226,6 +237,8 @@ def create_app(
                 status=live.status,
                 bar_time=live.window.bar_time if live.window else None,
                 age_seconds=live.age.total_seconds() if live.age is not None else None,
+                store=window_cache.store_status,
+                store_checked_seconds_ago=window_cache.checked_seconds_ago(),
             ),
         )
 
@@ -311,6 +324,7 @@ def create_app(
         live = freshness()
         age = live.age.total_seconds() if live.age is not None else None
         metrics.set_features(live.status, age)
+        metrics.online_store_up.set(1 if window_cache.store_status in ("ok", "missing") else 0)
         return metrics.render()
 
     return application

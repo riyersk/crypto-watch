@@ -1,0 +1,9 @@
+[Unit]
+Description=Start ct-model daily (retrain on the GPU)
+
+[Timer]
+OnCalendar=*-*-* 07:23:00 UTC
+Unit=crypto-watch-dispatch@ct-model.service
+
+[Install]
+WantedBy=timers.target

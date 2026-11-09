@@ -1,0 +1,10 @@
+[Unit]
+Description=Measure input drift hourly
+
+[Timer]
+# 12 past each hour: after the streamer has stored the hour that just closed.
+OnCalendar=*:12:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

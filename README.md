@@ -88,7 +88,7 @@ Two hosts run the API, one per environment ([docs/ops/hosts.md](docs/ops/hosts.m
 
 ## Monitoring
 
-Prometheus on the ops instance scrapes both environments and evaluates the alert rules; Grafana shows one dashboard for both, through an SSH tunnel (`ssh -N -L 3000:127.0.0.1:3000 crypto-ops`, then <http://localhost:3000>). Config, rules and the dashboard are in `monitoring/`; setup and the alerts are in [docs/ops/monitoring.md](docs/ops/monitoring.md).
+Prometheus on the ops instance scrapes both environments and evaluates the alert rules; Grafana shows one dashboard for both, through an SSH tunnel (`ssh -N -L 3000:127.0.0.1:3000 crypto-ops`, then <http://localhost:3000>). Config, rules and the dashboard are in `monitoring/`; setup and the alerts are in [docs/ops/monitoring.md](docs/ops/monitoring.md). Hourly jobs on the ops instance also score production's predictions against what happened (delayed accuracy) and measure input drift against the production model's training data; sustained drift starts retraining through `monitor.yml`.
 
 ## Docker
 

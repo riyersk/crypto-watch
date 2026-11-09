@@ -32,6 +32,17 @@ groups:
             The newest stored hour closed more than 75 minutes ago, so live /predict
             returns 503. Check the streamer on the ops instance.
 
+      - alert: OnlineStoreUnreachable
+        expr: online_store_up{job="crypto-watch"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the API can't read Redis"
+          description: >-
+            The API keeps serving the window it has in memory until it's 75 minutes old,
+            so users see nothing yet; after that, live /predict returns 503.
+
       - alert: FeaturesUnavailable
         expr: features_available == 0
         for: 10m
@@ -116,6 +127,31 @@ groups:
         annotations:
           summary: No production prediction has resolved in 12 hours
           description: Production stopped logging predictions (stale features or no model) or the archive stopped updating.
+
+  - name: input-drift
+    rules:
+      # Sustained by construction: the job counts consecutive hours over the
+      # threshold, so the alert fires as soon as the count is reached.
+      # monitor.yml reads this alert and starts retraining.
+      - alert: FeatureDrift
+        expr: >-
+          crypto_watch_feature_drift_hours
+          >= ignoring (feature) group_left crypto_watch_drift_required_hours
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.feature }} has drifted from the production model's training data"
+          description: >-
+            Its KS statistic against the training data has been over its threshold for
+            {{ $value }} consecutive hours. monitor.yml starts retraining (at most once a day).
+
+      - alert: DriftJobStale
+        expr: time() - crypto_watch_drift_last_run_timestamp_seconds > 3 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: The input-drift job hasn't run in 3 hours
+          description: "Check: systemctl status crypto-watch-drift.timer on the ops instance."
 
   - name: ops-instance
     rules:

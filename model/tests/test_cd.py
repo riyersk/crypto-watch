@@ -58,6 +58,17 @@ def test_the_shadow_window_is_evaluated_once_its_hours_have_passed(candidate):
     assert (due.action, due.version, due.production) == ("evaluate", "2", "1")
 
 
+def test_a_short_window_waits_for_the_hours_the_statistics_need(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+
+    early = cd.plan(candidate, hours=3, at=CHECKED + pd.Timedelta(hours=5), min_stat_hours=24)
+    due = cd.plan(candidate, hours=3, at=CHECKED + pd.Timedelta(hours=24), min_stat_hours=24)
+
+    assert early.action == "none"
+    assert "24-hour window" in early.reason
+    assert due.action == "evaluate"
+
+
 def test_a_passed_shadow_test_is_promoted_once(candidate):
     tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
     tag(candidate, shadow_test="passed")
@@ -95,7 +106,15 @@ def test_a_waiting_shadow_test_records_nothing(candidate):
     summary = cd.record_shadow(candidate, "2", {"status": "waiting", "records": 5, "hours": 72})
 
     assert "shadow_test" not in tags(candidate, "2")
-    assert "5 of 72 hours" in summary
+    assert "5 of 72 usable hours" in summary
+
+
+def test_the_summary_says_how_many_hours_were_left_out(candidate):
+    waiting = {"status": "waiting", "records": 20, "hours": 24, "left_out": 3}
+
+    summary = cd.record_shadow(candidate, "2", waiting)
+
+    assert "20 of 24 usable hours so far. 3 more left out: the champion showed" in summary
 
 
 def test_a_decided_shadow_test_is_tagged(candidate):
@@ -103,7 +122,7 @@ def test_a_decided_shadow_test_is_tagged(candidate):
         "status": "passed",
         "records": 72,
         "champion": "crypto-watch-regime/1",
-        "p99_ms": 3.2,
+        "median_ms": 3.2,
         "max_share": 0.5,
         "max_ks": 0.1,
         "checks": [],
@@ -134,7 +153,15 @@ def test_a_check_that_didnt_run_counts_as_failed(tmp_path):
     assert cd.load_result(tmp_path / "missing.json")["status"] == "failed"
 
 
-def test_main_writes_the_plan_and_the_status(candidate, tmp_path):
+def test_main_needs_the_mlflow_address(monkeypatch, capsys):
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+
+    assert cd.main(["next"]) == 2
+    assert "Set MLFLOW_TRACKING_URI" in capsys.readouterr().err
+
+
+def test_main_writes_the_plan_and_the_status(candidate, tracking_uri, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", tracking_uri)
     output, summary = tmp_path / "output", tmp_path / "summary.md"
     result = tmp_path / "health.json"
     result.write_text(json.dumps({"status": "passed", "checks": []}))
@@ -146,3 +173,25 @@ def test_main_writes_the_plan_and_the_status(candidate, tmp_path):
     assert cd.main(["--summary", str(summary), *args, "--status-output", str(output)]) == 0
     assert output.read_text().endswith("status=passed\n")
     assert "Staging check: version 2 passed" in summary.read_text()
+
+
+def test_reset_forgets_only_the_pipelines_tags(candidate):
+    tag(
+        candidate,
+        staging_check="passed",
+        staging_check_at=CHECKED.isoformat(),
+        shadow_test="failed",
+        shadow_max_ks="1.0",
+        promotion="rolled_back",
+        ks_test="passed",
+    )
+
+    removed = cd.reset(candidate, "2")
+
+    assert removed == sorted(
+        ["promotion", "shadow_max_ks", "shadow_test", "staging_check", "staging_check_at"]
+    )
+    remaining = tags(candidate, "2")
+    assert remaining["ks_test"] == "passed"
+    assert not any(k.startswith(cd.PIPELINE_TAGS) for k in remaining)
+    assert cd.plan(candidate).reason.endswith("(run cd-model: check-staging).")

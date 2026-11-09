@@ -1,0 +1,87 @@
+name: monitor
+
+# Closes the feedback loop: when Prometheus's FeatureDrift alert is firing,
+# start retraining (ct-model.yml, `drift-detected`). Polling from the CI runner
+# keeps every credential short-lived: this run's own token sends the dispatch,
+# and no GitHub token is stored on the ops instance. See docs/ops/monitoring.md.
+
+on:
+  # Hourly at :52 by a timer on the CI runner (ops/scheduler/), after the drift
+  # job (:12) has updated the alert; GitHub runs this repository's schedules hours late.
+  workflow_dispatch:
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # repository_dispatch
+  actions: read    # when ct-model last ran
+
+jobs:
+  drift:
+    name: retrain on sustained input drift
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 5
+    env:
+      PROMETHEUS: http://${{ vars.OPS_PRIVATE_IP }}:9090
+      GH_TOKEN: ${{ github.token }}
+      COOLDOWN_HOURS: "24"
+    steps:
+      - id: alert
+        name: Is FeatureDrift firing?
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, urllib.parse, urllib.request
+          query = 'ALERTS{alertname="FeatureDrift", alertstate="firing"}'
+          url = os.environ["PROMETHEUS"] + "/api/v1/query?" + urllib.parse.urlencode({"query": query})
+          with urllib.request.urlopen(url, timeout=15) as response:
+              result = json.load(response)["data"]["result"]
+          features = sorted(r["metric"].get("feature", "?") for r in result)
+          print(f"firing={'true' if features else 'false'}")
+          print(f"features={', '.join(features)}")
+          PY
+
+      - id: recent
+        name: Has retraining started recently?
+        if: steps.alert.outputs.firing == 'true'
+        run: |
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ct-model.yml --limit 1 \
+            --json createdAt --jq '.[0].createdAt // ""')
+          recent=false
+          if [ -n "$last" ]; then
+            age=$(( $(date +%s) - $(date -d "$last" +%s) ))
+            [ "$age" -lt $(( COOLDOWN_HOURS * 3600 )) ] && recent=true
+          fi
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          echo "recent=$recent" >> "$GITHUB_OUTPUT"
+
+      - name: Start retraining
+        if: steps.alert.outputs.firing == 'true' && steps.recent.outputs.recent == 'false'
+        env:
+          FEATURES: ${{ steps.alert.outputs.features }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/dispatches"
+          -f event_type=drift-detected
+          -f "client_payload[features]=$FEATURES"
+
+      - name: Summary
+        if: always()
+        env:
+          FIRING: ${{ steps.alert.outputs.firing }}
+          FEATURES: ${{ steps.alert.outputs.features }}
+          RECENT: ${{ steps.recent.outputs.recent }}
+          LAST: ${{ steps.recent.outputs.last }}
+        run: |
+          {
+            echo "## Input drift"
+            echo ""
+            if [ "$FIRING" != true ]; then
+              echo "FeatureDrift isn't firing; nothing to do."
+            elif [ "$RECENT" = true ]; then
+              echo "FeatureDrift is firing for: $FEATURES. Retraining already started at $LAST"
+              echo "(within ${COOLDOWN_HOURS} hours), so no new run."
+            else
+              echo "FeatureDrift is firing for: $FEATURES. Started ct-model (\`drift-detected\`)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

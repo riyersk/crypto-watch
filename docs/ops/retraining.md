@@ -16,7 +16,7 @@ trigger ──► train (train.yml) ──► evaluation gate ──► register
 
 | Trigger | When | Device |
 |---|---|---|
-| Schedule | Daily at 07:23 UTC | GPU |
+| Schedule (a timer on the CI runner, [ci-runner.md](ci-runner.md#scheduled-workflows)) | Daily at 07:23 UTC | GPU |
 | `repository_dispatch` with type `drift-detected` | The drift alert fires (Week 4) | GPU |
 | Manual | `gh workflow run ct-model.yml [--field device=cpu]` | Your choice |
 
@@ -60,11 +60,11 @@ ct-model moves staging ──► reload staging ──► health check on produc
 2. **Model health check**, in a fresh container of **production's** image, the code that would serve the candidate after promotion. It must: load from the registry and pass the load-time sanity check, be the expected version, take the online store's feature columns and window length (`schema`), give valid probabilities on the live window (`outputs`), score a window the same alone, in a batch and twice (`parity`; parity of the features themselves, online vs offline, is the feature store's tests), and stay within p99 latency (200 ms, the SLO) and memory (600 MB of the container's 768 MB). Result: tag `staging_check` (`passed` or `failed`, plus `staging_check_failed` naming the checks).
 3. **Shadow test**: staging records both models' predictions every hour ([redis.md](redis.md#shadow-test-records)); `/metrics` on staging shows `shadow_records_total` (by result), `shadow_model_errors_total` (by model) and `shadow_last_bar_timestamp_seconds`. An hourly run reads the candidate's tags from MLflow and does nothing until the window (72 hours after the staging check) has passed. Then it evaluates the records on staging. Pass needs all of:
    - no hour where the candidate failed to score
-   - p99 latency within 200 ms
+   - latency: the challenger's median at most 1.5 times the champion's, hour by hour (ignored when the challenger's median is under 20 ms), and within 200 ms unless the champion wasn't either (one scoring an hour can't estimate a p99; the p99 of real requests is the chaos suite's and the `HighLatencyP99` alert's job)
    - no regime predicted for more than 90% of hours
    - for each regime, KS statistic against the champion's predictions below 0.5 (looser than the offline 0.3: 72 pairs is a small sample); skipped when there's no production model yet
 
-   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_p99_ms`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
+   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
 4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
 
 On any failure the run fails and production is unchanged. Each step's results are in its job summary.
@@ -72,7 +72,7 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | Trigger | Runs |
 |---|---|
 | `ct-model.yml` completes successfully | steps 1 and 2 |
-| Hourly at :41 | steps 3 and 4, when due |
+| Hourly at :41 (a timer on the CI runner) | steps 3 and 4, when due |
 | `gh workflow run cd-model.yml --field action=check-staging` | steps 1 and 2, e.g. after moving `staging` by hand |
 | `gh workflow run cd-model.yml` | the hourly step now |
 
@@ -81,17 +81,48 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | Variable | Default |
 |---|---|
 | `SHADOW_HOURS` | 72 |
-| `SHADOW_P99_MS`, `HEALTH_P99_MS` | 200 |
+| `SHADOW_P99_MS` (the shadow test's limit on the median; the name is kept so existing settings still apply), `HEALTH_P99_MS` | 200 |
 | `SHADOW_MAX_SHARE` | 0.9 |
 | `SHADOW_MAX_KS` | 0.5 |
+| `SHADOW_MIN_STAT_HOURS` | 24 |
+| `SHADOW_SHARE_MARGIN` | 0.1 |
+| `SHADOW_DISTURBED_FACTOR` | 3 |
+| `SHADOW_LATENCY_RATIO` | 1.5 |
 | `HEALTH_MAX_MEMORY_MB` | 600 |
 
 ```bash
-gh variable set SHADOW_HOURS --body 3      # demo
+gh variable set SHADOW_HOURS --body 24     # demo: the shortest window that decides
 gh variable delete SHADOW_HOURS            # back to 72
 ```
 
+For a demo, put the candidate on staging the day before: a promotion needs at least 24 hours of shadow data (below).
+
 The hourly run checks the window against the time of the staging check, so a shorter window applies to the candidate already on staging too.
+
+**Enough data before deciding.** The class-share and KS checks need 24 hours (`SHADOW_MIN_STAT_HOURS`) to mean anything: with 4 pairs a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for every hour is ordinary. So a candidate is only decided once it has `SHADOW_HOURS` recorded hours **and** at least 24; until then the evaluation says `waiting`, nothing is tagged or deleted, the shadow test keeps recording, and the next hourly run tries again. A shorter `SHADOW_HOURS` therefore can't make a promotion faster than 24 hours.
+
+**The champion is the control group.** Both models are scored in the same process, on the same input, moments apart, so a problem with the host (a saturated CPU, swapping, an unreachable dependency, a chaos run) hits both, while a problem with the model hits only the challenger. So nobody has to announce an incident:
+
+- An hour where the champion failed, or took more than 3 times its own median (`SHADOW_DISTURBED_FACTOR`), was a bad hour for the host. It's **left out entirely**: it neither counts toward the window nor gets judged, and the summary says how many were.
+- An hour where only the challenger failed counts against it.
+- Latency is the challenger's median compared with the champion's, hour by hour, so a slow host makes both slow and the ratio stays near 1.
+- Without a champion (the very first production model) there's no control, and the absolute limits apply. Class share also compares with the champion: a candidate fails only if its most-predicted regime is above 90% **and** more than 10 points (`SHADOW_SHARE_MARGIN`) above the champion's share of it, since being as one-sided as the model already serving isn't a regression.
+
+### Testing a version again
+
+A version that failed or passed its shadow test is decided: its tags record the result, and the shadow test won't record it again. To run it through again (after changing the checks, say):
+
+1. **Forget its results in MLflow** (from your Mac, with the tunnel and `pipeline` login from the next section): `uv run python -m model.cd reset --version 7`. It removes only the pipeline's tags (`staging_check*`, `shadow_*`, `promotion*`).
+2. **Let the shadow test record it again**, on the ops instance:
+
+   ```bash
+   set -a; . /etc/crypto-watch/archive.env; set +a
+   PW=${REDIS_URL#redis://:}; PW=${PW%@*}
+   redis-cli --no-auth-warning -a "$PW" srem crypto-watch:shadow:bitcoin:decided crypto-watch-regime/7
+   unset PW
+   ```
+
+3. **Start it again**: `gh workflow run cd-model.yml --field action=check-staging`. The window starts from this staging check.
 
 ### Promoting or rolling back by hand
 
