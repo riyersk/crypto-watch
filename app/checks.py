@@ -36,6 +36,10 @@ DEFAULT_SHADOW_HOURS = 72
 DEFAULT_MAX_SHARE = 0.9
 # Looser than the offline KS gate (0.3): 72 hourly pairs are a much smaller sample.
 DEFAULT_MAX_KS = 0.5
+# The class-share and KS checks need this many hours to mean anything.
+DEFAULT_MIN_STAT_HOURS = 24
+# A candidate may be this much more one-sided than the champion.
+DEFAULT_SHARE_MARGIN = 0.1
 
 
 @dataclass(frozen=True)
@@ -136,14 +140,29 @@ def memory_check(used_mb: float, limit_mb: float) -> tuple[bool, str]:
 # ---- Shadow test evaluation ---------------------------------------------------
 
 
+def shares_of(probabilities: list[dict[str, float]]) -> dict[str, float]:
+    """Share of hours each regime was the most likely one."""
+    predicted = [max(p, key=p.get) for p in probabilities]
+    return {regime: predicted.count(regime) / len(predicted) for regime in REGIMES}
+
+
 def evaluate(
     records: list[ShadowRecord],
     hours: int = DEFAULT_SHADOW_HOURS,
     max_p99_ms: float = DEFAULT_P99_MS,
     max_share: float = DEFAULT_MAX_SHARE,
     max_ks: float = DEFAULT_MAX_KS,
+    min_stat_hours: int = DEFAULT_MIN_STAT_HOURS,
+    share_margin: float = DEFAULT_SHARE_MARGIN,
 ) -> dict:
-    """Judge a challenger's shadow records once there are ``hours`` of them."""
+    """Judge a challenger's shadow records once there are ``hours`` of them.
+
+    Errors and latency are judged on any number of hours. The two statistical
+    checks (class share, KS) need ``min_stat_hours`` scored hours: with 4 pairs
+    a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for
+    every hour is ordinary. Below that they're skipped and say so, so a short
+    (demo) window tests only the operational side.
+    """
     result: dict = {"records": len(records), "hours": hours}
     if len(records) < hours:
         return {**result, "status": "waiting", "checks": []}
@@ -167,21 +186,33 @@ def evaluate(
 
     p99 = float(np.percentile([r.challenger.latency_ms for r in scored], 99))
     checks.append(Check("latency", p99 <= max_p99_ms, f"p99 {p99:.1f} ms (limit {max_p99_ms:g})"))
+    result["p99_ms"] = round(p99, 3)
 
-    predicted = [max(p, key=p.get) for p in (r.challenger.probabilities for r in scored)]
-    shares = {regime: predicted.count(regime) / len(predicted) for regime in REGIMES}
-    top = max(shares, key=shares.get)
-    checks.append(
-        Check(
-            "class_share",
-            shares[top] <= max_share,
-            f"{top} predicted for {shares[top]:.0%} of hours (limit {max_share:.0%})",
-        )
-    )
+    if len(scored) < min_stat_hours:
+        skipped = f"skipped: {len(scored)} hours is too few (needs {min_stat_hours})"
+        checks += [Check("class_share", True, skipped), Check("ks", True, skipped)]
+        return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
     paired = [r for r in scored if r.champion.probabilities is not None]
-    if len(paired) < 2:
-        checks.append(Check("ks", True, "skipped: no champion predictions to compare with"))
+    shares = shares_of([r.challenger.probabilities for r in scored])
+    top = max(shares, key=shares.get)
+    detail = f"{top} predicted for {shares[top]:.0%} of hours"
+    if paired:
+        # A candidate as one-sided as the model already serving isn't a regression.
+        champion_share = shares_of([r.champion.probabilities for r in paired])[top]
+        passed = shares[top] <= max_share or shares[top] <= champion_share + share_margin
+        detail += (
+            f" (limit {max_share:.0%}, or the champion's {champion_share:.0%}"
+            f" plus {share_margin:.0%})"
+        )
+    else:
+        passed = shares[top] <= max_share
+        detail += f" (limit {max_share:.0%})"
+    checks.append(Check("class_share", passed, detail))
+    result["max_share"] = round(shares[top], 4)
+
+    if len(paired) < min_stat_hours:
+        checks.append(Check("ks", True, f"skipped: {len(paired)} hours with champion predictions"))
     else:
         statistics = {
             regime: ks_statistic(
@@ -200,8 +231,6 @@ def evaluate(
             )
         )
         result["max_ks"] = round(statistics[worst], 4)
-    result["p99_ms"] = round(p99, 3)
-    result["max_share"] = round(shares[top], 4)
     return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
 
@@ -233,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_cmd.add_argument("--max-p99-ms", type=float, default=DEFAULT_P99_MS)
     evaluate_cmd.add_argument("--max-share", type=float, default=DEFAULT_MAX_SHARE)
     evaluate_cmd.add_argument("--max-ks", type=float, default=DEFAULT_MAX_KS)
+    evaluate_cmd.add_argument("--min-stat-hours", type=int, default=DEFAULT_MIN_STAT_HOURS)
+    evaluate_cmd.add_argument("--share-margin", type=float, default=DEFAULT_SHARE_MARGIN)
 
     decide_cmd = commands.add_parser("decide", help="delete a decided challenger's records")
     decide_cmd.add_argument("--challenger", required=True)
@@ -267,7 +298,15 @@ def main(argv: list[str] | None = None) -> int:
     store = _shadow_store()
     if args.command == "evaluate":
         records = store.read(coin, args.challenger)
-        result = evaluate(records, args.hours, args.max_p99_ms, args.max_share, args.max_ks)
+        result = evaluate(
+            records,
+            args.hours,
+            args.max_p99_ms,
+            args.max_share,
+            args.max_ks,
+            args.min_stat_hours,
+            args.share_margin,
+        )
         print(json.dumps({"challenger": args.challenger, **result}))
         return 0
 

@@ -146,3 +146,25 @@ def test_main_writes_the_plan_and_the_status(candidate, tmp_path):
     assert cd.main(["--summary", str(summary), *args, "--status-output", str(output)]) == 0
     assert output.read_text().endswith("status=passed\n")
     assert "Staging check: version 2 passed" in summary.read_text()
+
+
+def test_reset_forgets_only_the_pipelines_tags(candidate):
+    tag(
+        candidate,
+        staging_check="passed",
+        staging_check_at=CHECKED.isoformat(),
+        shadow_test="failed",
+        shadow_max_ks="1.0",
+        promotion="rolled_back",
+        ks_test="passed",
+    )
+
+    removed = cd.reset(candidate, "2")
+
+    assert removed == sorted(
+        ["promotion", "shadow_max_ks", "shadow_test", "staging_check", "staging_check_at"]
+    )
+    remaining = tags(candidate, "2")
+    assert remaining["ks_test"] == "passed"
+    assert not any(k.startswith(cd.PIPELINE_TAGS) for k in remaining)
+    assert cd.plan(candidate).reason.endswith("(run cd-model: check-staging).")

@@ -4,6 +4,7 @@
     python -m model.cd record-check --version 7 --result health.json
     python -m model.cd record-shadow --version 7 --result shadow.json
     python -m model.cd record-promotion --version 7 --previous 3 --outcome promoted
+    python -m model.cd reset --version 7             # test a version again
 
 Every result is a tag on the model version, plus Markdown for the job summary
 (``--summary``, default stdout). The checks themselves run on the hosts
@@ -191,6 +192,24 @@ def record_promotion(
     return "\n".join(lines) + "\n"
 
 
+PIPELINE_TAGS = ("staging_check", "shadow_", "promotion")
+
+
+def reset(client: MlflowClient, version: str) -> list[str]:
+    """Forget a version's staging check, shadow test and promotion, to test it again.
+
+    Removes only the tags this pipeline writes (``PIPELINE_TAGS`` prefixes);
+    the evaluation gate and KS test tags stay. Returns the tags removed. The
+    shadow test also remembers decided versions in Redis on the ops instance;
+    see docs/ops/retraining.md for clearing that.
+    """
+    tags = client.get_model_version(REGISTERED_MODEL, version).tags
+    removed = sorted(k for k in tags if k.startswith(PIPELINE_TAGS))
+    for key in removed:
+        client.delete_model_version_tag(REGISTERED_MODEL, version, key)
+    return removed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--summary", type=Path, help="append Markdown here (default: stdout)")
@@ -210,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         "--outcome", required=True, choices=["promoted", "rolled_back", "rollback_failed"]
     )
     promotion_cmd.add_argument("--detail", default="")
+    reset_cmd = commands.add_parser("reset", help="forget a version's pipeline results")
+    reset_cmd.add_argument("--version", required=True)
     args = parser.parse_args(argv)
 
     client = MlflowClient()
@@ -228,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.status_output:
             with args.status_output.open("a") as out:
                 out.write(f"status={checked['status']}\n")
+    elif args.command == "reset":
+        removed = reset(client, args.version)
+        summary = f"Version {args.version}: removed {', '.join(removed) or 'no tags'}.\n"
     else:
         summary = record_promotion(
             client, args.version, args.previous or None, args.outcome, args.detail
