@@ -1,0 +1,141 @@
+import json
+
+import pytest
+
+from chaos import run
+
+
+def test_longest_outage_runs_from_the_first_failure_to_the_next_success():
+    samples = [(0.0, True), (1.0, False), (1.5, False), (4.0, True), (5.0, False), (5.5, True)]
+
+    assert run.longest_outage(samples) == 3.0
+
+
+def test_an_outage_still_going_counts_until_the_last_sample():
+    assert run.longest_outage([(0.0, True), (2.0, False), (9.0, False)]) == 7.0
+
+
+def test_no_failures_no_outage():
+    assert run.longest_outage([(0.0, True), (1.0, True)]) == 0.0
+    assert run.longest_outage([]) == 0.0
+
+
+def k6_summary(requests=1000, failed_rate=0.001, p99=120.0, dropped=None) -> dict:
+    metrics = {
+        "http_reqs": {"values": {"count": requests}},
+        "http_req_failed": {"values": {"rate": failed_rate}},
+        "http_req_duration{endpoint:predict}": {"values": {"p(99)": p99}},
+    }
+    if dropped is not None:
+        metrics["dropped_iterations"] = {"values": {"count": dropped}}
+    return {"metrics": metrics}
+
+
+def test_load_summary_reads_k6s_json():
+    summary = run.load_summary(k6_summary(dropped=3))
+
+    assert summary == run.LoadSummary(1000, pytest.approx(0.999), 120.0, 3)
+
+
+def test_no_dropped_iterations_metric_means_none_dropped():
+    assert run.load_summary(k6_summary()).dropped == 0
+
+
+def summary_at(p99: float, availability: float = 1.0, dropped: int = 0) -> run.LoadSummary:
+    return run.LoadSummary(100, availability, p99, dropped)
+
+
+def test_breaking_point_is_the_last_rate_within_the_slo():
+    p99s = {5: 20.0, 10: 40.0, 20: 90.0, 40: 350.0, 80: 900.0}
+
+    best, tried = run.breaking_point((5, 10, 20, 40, 80), lambda r: summary_at(p99s[r]))
+
+    assert best == 20
+    assert list(tried) == [5, 10, 20, 40]  # stops at the first rate over the SLO
+
+
+@pytest.mark.parametrize("bad", [summary_at(50.0, availability=0.98), summary_at(50.0, dropped=4)])
+def test_errors_or_dropped_requests_also_end_the_search(bad):
+    best, _ = run.breaking_point((5, 10), lambda r: summary_at(10.0) if r == 5 else bad)
+
+    assert best == 5
+
+
+def test_no_rate_within_the_slo():
+    best, tried = run.breaking_point((5, 10), lambda r: summary_at(500.0))
+
+    assert best is None
+    assert list(tried) == [5]
+
+
+def test_a_result_passes_only_when_every_check_does():
+    result = run.Result("x")
+    result.check("a", True, "fine")
+    assert result.passed
+    result.check("b", False, "broken")
+    assert not result.passed
+    assert not run.Result("y", error="couldn't start").passed
+
+
+def test_judging_load_against_the_slo():
+    result = run.Result("cpu")
+
+    run.judge_load(result, summary_at(250.0, availability=0.999), p99=True)
+
+    assert {c.name: c.passed for c in result.checks} == {
+        "availability": True,
+        "latency": False,
+        "no dropped requests": True,
+    }
+
+
+def test_markdown_shows_each_check():
+    ok, bad = run.Result("kill-live"), run.Result("oom", error="no backup slot")
+    ok.check("failover", True, "longest outage 0.5 s")
+
+    text = run.markdown([ok, bad])
+
+    assert "| kill-live | pass | pass: longest outage 0.5 s |" in text
+    assert "| oom | **fail** | error: no backup slot |" in text
+
+
+class FakeStaging:
+    def __init__(self, host):
+        self.base_url = f"http://{host}"
+        self.commands = []
+
+    def run(self, command, *args, check=True):
+        self.commands.append(command)
+        return json.dumps({"live": "blue", "slots": {}})
+
+    def wait(self, condition, timeout):
+        return 1.0
+
+
+def test_main_restores_staging_after_every_scenario_even_a_failing_one(
+    tmp_path, monkeypatch, capsys
+):
+    staging = FakeStaging("10.0.0.1")
+    monkeypatch.setattr(run, "Staging", lambda host: staging)
+
+    def passes(staging, args, out):
+        result = run.Result("kill-live")
+        result.check("failover", True, "fine")
+        return result
+
+    def crashes(staging, args, out):
+        raise RuntimeError("both slots must be healthy")
+
+    monkeypatch.setitem(run.SCENARIOS, "kill-live", passes)
+    monkeypatch.setitem(run.SCENARIOS, "cpu", crashes)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    code = run.main(["--host", "10.0.0.1", "--out", str(tmp_path), "kill-live", "cpu"])
+
+    assert code == 1
+    assert staging.commands == ["restore", "restore"]
+    [results] = list(tmp_path.glob("*/results.json"))
+    saved = json.loads(results.read_text())
+    assert [(r["scenario"], r["passed"]) for r in saved] == [("kill-live", True), ("cpu", False)]
+    assert saved[1]["error"] == "both slots must be healthy"
+    assert "| cpu | **fail** |" in capsys.readouterr().out

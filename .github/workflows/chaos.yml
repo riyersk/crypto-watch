@@ -1,0 +1,53 @@
+name: chaos
+
+# The chaos suite against staging (chaos/, docs/ops/chaos.md): inject a fault
+# under load, measure, judge against the SLOs, restore. By hand for now; the
+# release gate and the weekly run come with #91.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Space-separated: kill-live cpu oom reboot breaking-point"
+        type: string
+        default: kill-live cpu oom
+      rate:
+        description: /predict requests per second during each scenario
+        type: string
+        default: "10"
+
+concurrency:
+  group: chaos  # one run at a time: scenarios share staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    name: chaos suite on staging
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: staging
+    timeout-minutes: 90
+    env:
+      STAGING_HOST: ${{ vars.STAGING_PRIVATE_IP }}
+      SCENARIOS: ${{ inputs.scenarios }}
+      RATE: ${{ inputs.rate }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          echo "DEPLOY_KEY=$RUNNER_TEMP/deploy_key" >> "$GITHUB_ENV"
+
+      - name: Run the scenarios
+        # SCENARIOS is split into words on purpose; chaos.run accepts only known names.
+        run: python3 -m chaos.run --host "$STAGING_HOST" --rate "$RATE" $SCENARIOS
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
