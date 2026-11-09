@@ -32,6 +32,17 @@ groups:
             The newest stored hour closed more than 75 minutes ago, so live /predict
             returns 503. Check the streamer on the ops instance.
 
+      - alert: OnlineStoreUnreachable
+        expr: online_store_up{job="crypto-watch"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the API can't read Redis"
+          description: >-
+            The API keeps serving the window it has in memory until it's 75 minutes old,
+            so users see nothing yet; after that, live /predict returns 503.
+
       - alert: FeaturesUnavailable
         expr: features_available == 0
         for: 10m
