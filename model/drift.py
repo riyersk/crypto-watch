@@ -212,11 +212,19 @@ def write_metrics(drift: Drift, path: Path, now: pd.Timestamp) -> None:
 
 
 def read_state(path: Path, registry_version: str) -> dict[str, str]:
-    """Hours-over state, reset when production changes (a new reference)."""
-    if not path.exists():
+    """Hours-over state, reset when production changes (a new reference).
+
+    A missing, empty or damaged file counts as nothing over yet: the counts
+    start again rather than the job failing.
+    """
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
         return {}
-    saved = json.loads(path.read_text())
-    return saved.get("since", {}) if saved.get("model") == registry_version else {}
+    if not isinstance(saved, dict) or saved.get("model") != registry_version:
+        return {}
+    since = saved.get("since", {})
+    return since if isinstance(since, dict) else {}
 
 
 def main(argv: list[str] | None = None) -> int:
