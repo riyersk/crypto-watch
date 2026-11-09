@@ -16,7 +16,7 @@ trigger ──► train (train.yml) ──► evaluation gate ──► register
 
 | Trigger | When | Device |
 |---|---|---|
-| Schedule | Daily at 07:23 UTC | GPU |
+| Schedule (a timer on the CI runner, [ci-runner.md](ci-runner.md#scheduled-workflows)) | Daily at 07:23 UTC | GPU |
 | `repository_dispatch` with type `drift-detected` | The drift alert fires (Week 4) | GPU |
 | Manual | `gh workflow run ct-model.yml [--field device=cpu]` | Your choice |
 
@@ -72,7 +72,7 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | Trigger | Runs |
 |---|---|
 | `ct-model.yml` completes successfully | steps 1 and 2 |
-| Hourly at :41 | steps 3 and 4, when due |
+| Hourly at :41 (a timer on the CI runner) | steps 3 and 4, when due |
 | `gh workflow run cd-model.yml --field action=check-staging` | steps 1 and 2, e.g. after moving `staging` by hand |
 | `gh workflow run cd-model.yml` | the hourly step now |
 

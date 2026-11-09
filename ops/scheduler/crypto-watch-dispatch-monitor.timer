@@ -1,0 +1,10 @@
+[Unit]
+Description=Start monitor hourly (retrain on sustained input drift)
+
+[Timer]
+# After the drift job on the ops instance (:12) has updated the alert.
+OnCalendar=*:52:00
+Unit=crypto-watch-dispatch@monitor.service
+
+[Install]
+WantedBy=timers.target

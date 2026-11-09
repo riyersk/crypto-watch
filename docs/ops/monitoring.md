@@ -10,7 +10,7 @@ Prometheus on the ops instance scrapes `/metrics` on staging and production ever
 | node_exporter 1.9.1 | `node-exporter.service`, `127.0.0.1:9100`: the ops instance's CPU, memory and disk, plus metrics files in `/var/lib/node_exporter/textfile` | `ops/systemd/node-exporter.service` |
 | Delayed accuracy | `crypto-watch-accuracy.timer`, hourly at :10 | `model/accuracy.py`, `ops/systemd/crypto-watch-accuracy.*` |
 | Input drift | `crypto-watch-drift.timer`, hourly at :12; settings in `/etc/crypto-watch/monitoring.env` (root only) | `model/drift.py`, `monitoring/drift_thresholds.json`, `ops/systemd/crypto-watch-drift.*` |
-| Retraining on drift | `monitor.yml` on the CI runner, hourly at :52 | `.github/workflows/monitor.yml` |
+| Retraining on drift | `monitor.yml` on the CI runner, started hourly at :52 by a timer there ([ci-runner.md](ci-runner.md#scheduled-workflows)) | `.github/workflows/monitor.yml` |
 
 Memory is capped (Prometheus 512 MB, Grafana 384 MB, node_exporter 64 MB) so the 4 GB instance keeps room for the streamer, Redis and MLflow.
 
@@ -286,7 +286,7 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
 
 14. **Reload Prometheus** for the drift rules: `sudo systemctl reload crypto-watch-prometheus`.
 
-`monitor.yml` needs nothing set up: it runs hourly once merged, and reaches Prometheus through step 1's rule.
+`monitor.yml` needs nothing set up beyond the timers in [ci-runner.md](ci-runner.md#scheduled-workflows); it reaches Prometheus through step 1's rule.
 
 ## Using it
 

@@ -6,8 +6,8 @@ name: monitor
 # and no GitHub token is stored on the ops instance. See docs/ops/monitoring.md.
 
 on:
-  schedule:
-    - cron: "52 * * * *"  # hourly, after the drift job (:12) has updated the alert
+  # Hourly at :52 by a timer on the CI runner (ops/scheduler/), after the drift
+  # job (:12) has updated the alert; GitHub runs this repository's schedules hours late.
   workflow_dispatch:
 
 concurrency:
