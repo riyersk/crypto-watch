@@ -23,7 +23,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 import pandas as pd
 import redis
@@ -264,12 +264,20 @@ def interval_from_env() -> float:
     return float(value) if value else DEFAULT_INTERVAL_SECONDS
 
 
-class ShadowLoop:
-    """Calls ``recorder.tick`` every ``interval`` seconds in a background thread."""
+class Ticker(Protocol):
+    def tick(self) -> str: ...
 
-    def __init__(self, recorder: ShadowRecorder, interval: float) -> None:
+
+class ShadowLoop:
+    """Calls ``recorder.tick`` every ``interval`` seconds in a background thread.
+
+    Also runs production's prediction log (``app.predictions``), which works the same way.
+    """
+
+    def __init__(self, recorder: Ticker, interval: float, name: str = "shadow-test") -> None:
         self.recorder = recorder
         self.interval = interval
+        self.name = name
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -277,9 +285,9 @@ class ShadowLoop:
         if self._thread is not None:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="shadow-test", daemon=True)
+        self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
         self._thread.start()
-        logger.info("Shadow test running every %.0f seconds", self.interval)
+        logger.info("%s running every %.0f seconds", self.name, self.interval)
 
     def _run(self) -> None:
         while not self._stop.is_set():
