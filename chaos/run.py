@@ -1,7 +1,8 @@
 """Run chaos scenarios against staging and judge each against the SLOs.
 
     python3 -m chaos.run --host <staging private IP> kill-live cpu oom
-    python3 -m chaos.run --host <staging private IP> breaking-point
+    python3 -m chaos.run --host <staging private IP> release      # the release gate's set
+    python3 -m chaos.run --host <staging private IP> weekly       # everything
 
 Runs on the CI runner (chaos.yml), which reaches staging over the VPC. Faults
 are injected through chaos/host.sh over SSH (deploy key in $DEPLOY_KEY), and
@@ -40,6 +41,9 @@ FAILOVER_S = 10.0
 RECOVERY_S = 30.0
 REBOOT_S = 300.0
 BREAKING_POINT_RATES = (5, 10, 20, 40, 80, 160)
+SWAP_S = 30.0  # a /reload completes within 30 s
+REDIS_TIMEOUT_S = 5.0  # the API's Redis timeout; a partition must fail within it (plus margin)
+BROKEN_IMAGE = "busybox:1.36.1"  # starts, but isn't the API: the deploy's checks must refuse it
 
 
 @dataclass
@@ -90,6 +94,7 @@ class LoadSummary:
     availability: float  # share of requests that succeeded (status < 400)
     predict_p99_ms: float
     dropped: int  # requests k6 couldn't start in time (the server fell behind)
+    predict_max_ms: float = 0.0
 
 
 def load_summary(data: dict) -> LoadSummary:
@@ -104,6 +109,7 @@ def load_summary(data: dict) -> LoadSummary:
         availability=1.0 - value("http_req_failed", "rate"),
         predict_p99_ms=value("http_req_duration{endpoint:predict}", "p(99)"),
         dropped=int(value("dropped_iterations", "count")),
+        predict_max_ms=value("http_req_duration{endpoint:predict}", "max"),
     )
 
 
@@ -155,6 +161,17 @@ class Staging:
 
     def predict_ok(self) -> bool:
         return post_predict(self.base_url)
+
+    def reload(self) -> tuple[int, dict, float]:
+        """POST /reload on the live slot: (HTTP status, body, seconds it took)."""
+        start = time.monotonic()
+        lines = self.run("reload").strip().splitlines()
+        elapsed = time.monotonic() - start
+        body = json.loads(lines[0]) if len(lines) > 1 and lines[0].startswith("{") else {}
+        return int(lines[-1]), body, elapsed
+
+    def live_health(self) -> dict:
+        return json.loads(self.run("live-health"))
 
     def wait(self, condition: Callable[[dict], bool], timeout: float) -> float | None:
         """Seconds until ``condition(status)`` holds, or None after ``timeout``."""
@@ -418,13 +435,297 @@ def scenario_breaking_point(staging: Staging, args, out: Path) -> Result:
     return result
 
 
+def timed_predict(base_url: str, timeout: float = 30.0) -> tuple[int, float]:
+    """One live POST /predict: (HTTP status, or 0 if no answer; seconds it took)."""
+    request = urllib.request.Request(f"{base_url}/predict", data=b"", method="POST")
+    start = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = response.status
+    except urllib.error.HTTPError as err:
+        status = err.code
+    except (urllib.error.URLError, OSError):
+        status = 0
+    return status, time.monotonic() - start
+
+
+def wait_until(condition: Callable[[], bool], timeout: float, every: float = 2.0) -> float | None:
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        try:
+            if condition():
+                return time.monotonic() - start
+        except Exception:  # the thing being waited for is still down
+            pass
+        time.sleep(every)
+    return None
+
+
+def judge_swap(result: Result, status: int, elapsed: float) -> None:
+    result.measured["swap"] = {"status": status, "seconds": round(elapsed, 1)}
+    result.check(
+        "model swap",
+        status == 200 and elapsed <= SWAP_S,
+        f"/reload {status} in {elapsed:.1f} s (SLO {SWAP_S:.0f} s)",
+    )
+
+
+def scenario_corrupt_model(staging: Staging, args, out: Path) -> Result:
+    """2. A corrupt cached model, MLflow unreachable: /reload refuses, serving goes on."""
+    result = Result("corrupt-model")
+    precondition(staging, result)
+    serving = staging.live_health()["model_registry_version"]
+    probe = Probe(staging.base_url)
+    probe.start()
+    staging.run("corrupt-cache")
+    staging.run("block", "5000")  # so the corrupt copy can't simply be downloaded again
+    status, body, _ = staging.reload()
+    result.check(
+        "rejected",
+        status == 422 and "still serving" in body.get("detail", ""),
+        f"/reload {status}: {body.get('detail', body)}",
+    )
+    result.check(
+        "still serving",
+        staging.live_health()["model_registry_version"] == serving and staging.predict_ok(),
+        f"live /predict still answers with {serving}",
+    )
+    staging.run("restore")  # MLflow reachable again: the next reload repairs the cache
+    judge_swap(result, *staging.reload()[::2])
+    judge_outage(result, probe.stop())
+    return result
+
+
+def scenario_registry_partition(staging: Staging, args, out: Path) -> Result:
+    """3. MLflow unreachable when the container starts: it serves the model from its cache."""
+    result = Result("registry-partition")
+    precondition(staging, result)
+    serving = staging.live_health()["model_registry_version"]
+    probe = Probe(staging.base_url)
+    probe.start()
+    staging.run("block", "5000")
+    staging.run("restart-live")
+    back = wait_until(
+        lambda: staging.live_health()["model_registry_version"] == serving, timeout=120
+    )
+    result.check(
+        "started from the cache",
+        back is not None,
+        f"the restarted container serves {serving} from its cache after {back:.0f} s"
+        if back is not None
+        else f"the restarted container didn't serve {serving} within 120 s",
+    )
+    judge_outage(result, probe.stop())
+    return result
+
+
+def scenario_redis_partition(staging: Staging, args, out: Path) -> Result:
+    """4. Redis unreachable: live /predict fails fast with 503, and recovers when it's back."""
+    result = Result("redis-partition")
+    precondition(staging, result)
+    staging.run("block", "6379")
+    time.sleep(1)
+    status, elapsed = timed_predict(staging.base_url)
+    result.measured["partitioned_predict"] = {"status": status, "seconds": round(elapsed, 2)}
+    result.check(
+        "fails fast",
+        status == 503 and elapsed <= REDIS_TIMEOUT_S + 2,
+        f"live /predict answered {status} in {elapsed:.1f} s "
+        f"(Redis timeout {REDIS_TIMEOUT_S:.0f} s)",
+    )
+    features = staging.live_health()["features"]["status"]
+    result.check("health says so", features == "unavailable", f"/health features: {features}")
+    staging.run("restore")
+    recovered = wait_until(staging.predict_ok, timeout=30, every=1.0)
+    result.check(
+        "recovers",
+        recovered is not None,
+        f"live /predict worked again {recovered:.0f} s after Redis was reachable"
+        if recovered is not None
+        else "live /predict didn't recover within 30 s",
+    )
+    return result
+
+
+def scenario_network(staging: Staging, args, out: Path) -> Result:
+    """8. A slow, then lossy, network to the ops instance: does the SLO still hold?"""
+    result = Result("network")
+    precondition(staging, result)
+    for kind, value, label in (("delay", "2000", "2 s delay"), ("loss", "20", "20% loss")):
+        load = Load(staging.base_url, args.rate, 45, out / kind, args.k6_image)
+        time.sleep(5)
+        staging.run("netem", kind, value)
+        summary = load.wait()
+        staging.run("restore")
+        time.sleep(5)
+        result.measured[kind] = asdict(summary)
+        result.check(
+            f"{label}: availability",
+            summary.availability >= AVAILABILITY,
+            f"{summary.availability:.2%} of {summary.requests} requests succeeded",
+        )
+        result.check(
+            f"{label}: latency",
+            summary.predict_p99_ms <= P99_MS,
+            f"/predict p99 {summary.predict_p99_ms:.0f} ms, "
+            f"slowest {summary.predict_max_ms:.0f} ms (SLO {P99_MS:.0f} ms)",
+        )
+    return result
+
+
+def ansible_deploy(staging: Staging, image: str) -> subprocess.CompletedProcess:
+    """Run the real blue/green playbook against staging, as deploy.yml does."""
+    env = {**os.environ, "CW_STAGING_HOST": staging.host}
+    return subprocess.run(
+        [
+            "uv", "run", "--no-sync", "--directory", "ansible",
+            "ansible-playbook", "playbooks/deploy.yml", "--limit", "staging",
+            "--private-key", os.environ["DEPLOY_KEY"], "-e", f"image={image}",
+        ],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=900,
+    )  # fmt: skip
+
+
+def scenario_broken_release(staging: Staging, args, out: Path) -> Result:
+    """9. A release that doesn't start: blue/green refuses to switch; the live slot serves."""
+    result = Result("broken-release")
+    before = precondition(staging, result)
+    live_image = staging.run("live-image").strip()
+    probe, load = (
+        Probe(staging.base_url),
+        Load(staging.base_url, args.rate, 150, out, args.k6_image),
+    )
+    probe.start()
+    deploy = ansible_deploy(staging, BROKEN_IMAGE)
+    (out / "broken-deploy.log").write_text(deploy.stdout + deploy.stderr)
+    after = staging.status()
+    judge_load(result, load.wait())
+    judge_outage(result, probe.stop())
+    result.check(
+        "refused",
+        deploy.returncode != 0,
+        "the deploy failed its checks and didn't switch"
+        if deploy.returncode != 0
+        else "the broken image was deployed",
+    )
+    result.check(
+        "live slot unchanged",
+        after["live"] == before["live"],
+        f"live slot {before['live']} before, {after['live']} after",
+    )
+    # Restore the standby slot (the failed deploy replaced it): deploy the live image again.
+    restored = ansible_deploy(staging, live_image)
+    (out / "restore-deploy.log").write_text(restored.stdout + restored.stderr)
+    result.check(
+        "standby restored",
+        restored.returncode == 0,
+        f"redeployed {live_image} to the other slot"
+        if restored.returncode == 0
+        else "redeploying the live image failed; see restore-deploy.log",
+    )
+    return result
+
+
+def scenario_disk_full(staging: Staging, args, out: Path) -> Result:
+    """11. The disk is full when a model must be downloaded: /reload refuses, serving goes on."""
+    result = Result("disk-full")
+    precondition(staging, result)
+    serving = staging.live_health()["model_registry_version"]
+    probe = Probe(staging.base_url)
+    probe.start()
+    staging.run("drop-cache")  # the next reload has to download and write it
+    staging.run("fill-disk")
+    status, body, _ = staging.reload()
+    result.check(
+        "rejected",
+        status == 422 and "still serving" in body.get("detail", ""),
+        f"/reload {status}: {body.get('detail', body)}",
+    )
+    result.check(
+        "still serving",
+        staging.live_health()["model_registry_version"] == serving and staging.predict_ok(),
+        f"live /predict still answers with {serving}",
+    )
+    staging.run("restore")  # space again: the next reload downloads the model
+    judge_swap(result, *staging.reload()[::2])
+    judge_outage(result, probe.stop())
+    return result
+
+
+def scenario_bad_model(staging: Staging, args, out: Path) -> Result:
+    """10. A useless model: the evaluation gate and the KS test must stop it."""
+    result = Result("bad-model")
+    out.mkdir(parents=True, exist_ok=True)
+    report = out / "bad-model.json"
+    done = subprocess.run(
+        ["uv", "run", "--no-sync", "python", "-m", "chaos.bad_model",
+         "--raw-root", str(args.raw_root), "--output", str(report)],
+        cwd=ROOT, capture_output=True, text=True, timeout=1800,
+    )  # fmt: skip
+    sys.stderr.write(done.stderr[-4000:])
+    if done.returncode != 0 or not report.exists():
+        raise RuntimeError(f"chaos.bad_model failed ({done.returncode}); see the log")
+    found = json.loads(report.read_text())
+    result.measured.update(found)
+    gate = found["gate"]
+    result.check(
+        "evaluation gate",
+        not gate["registered"],
+        f"not registered: {gate['detail']}" if not gate["registered"] else "it was registered",
+    )
+    ks = found["ks"]
+    if "skipped" in ks:
+        result.check("KS test", True, f"skipped: {ks['skipped']}")
+    else:
+        result.check(
+            "KS test",
+            ks["blocked"],
+            f"max KS {ks['max_statistic']:.3f} vs version {ks['vs_production_version']} "
+            f"(blocks at {ks['threshold']})",
+        )
+    result.check(
+        "aliases unchanged",
+        found["aliases_unchanged"],
+        "staging and production never moved; the forced version was deleted",
+    )
+    return result
+
+
 SCENARIOS: dict[str, Callable[[Staging, argparse.Namespace, Path], Result]] = {
     "kill-live": scenario_kill_live,
     "cpu": scenario_cpu,
     "oom": scenario_oom,
     "reboot": scenario_reboot,
     "breaking-point": scenario_breaking_point,
+    "corrupt-model": scenario_corrupt_model,
+    "registry-partition": scenario_registry_partition,
+    "redis-partition": scenario_redis_partition,
+    "network": scenario_network,
+    "broken-release": scenario_broken_release,
+    "disk-full": scenario_disk_full,
+    "bad-model": scenario_bad_model,
 }
+
+# The release gate runs everything that's quick and leaves staging serving
+# throughout; the weekly run adds the reboot (minutes of downtime), the
+# breaking point (long) and the bad model (a model-stream check).
+GROUPS = {
+    "release": [
+        "kill-live", "cpu", "oom", "corrupt-model", "registry-partition",
+        "redis-partition", "network", "broken-release", "disk-full",
+    ],
+}  # fmt: skip
+GROUPS["weekly"] = [*GROUPS["release"], "bad-model", "breaking-point", "reboot"]
+
+
+def expand(names: list[str]) -> list[str]:
+    """Scenario names, with groups (release, weekly) expanded, in order, without repeats."""
+    out: list[str] = []
+    for name in names:
+        for scenario in GROUPS.get(name, [name]):
+            if scenario not in out:
+                out.append(scenario)
+    return out
 
 
 # ---- Reporting ----------------------------------------------------------------
@@ -450,9 +751,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rates", type=int, nargs="+", default=list(BREAKING_POINT_RATES))
     parser.add_argument("--k6-image", default=K6_IMAGE)
     parser.add_argument("--out", type=Path, default=ROOT / "chaos" / "results")
-    parser.add_argument("scenarios", nargs="+", choices=list(SCENARIOS))
+    parser.add_argument("--raw-root", type=Path, default=ROOT / "data" / "raw")
+    parser.add_argument("scenarios", nargs="+", choices=[*SCENARIOS, *GROUPS])
     args = parser.parse_args(argv)
     args.rates = tuple(args.rates)
+    args.scenarios = expand(args.scenarios)
 
     staging = Staging(args.host)
     out = args.out / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
