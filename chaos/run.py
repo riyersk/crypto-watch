@@ -214,6 +214,7 @@ class Load:
                 "-e", f"BASE_URL={base_url}",
                 "-e", f"RATE={rate}",
                 "-e", f"DURATION={duration}s",
+                "-e", f"SUMMARY=/results/{self.summary_path.name}",
                 image, "run", "--quiet", "/scripts/load.js",
             ],
             stdout=subprocess.DEVNULL,
@@ -221,7 +222,9 @@ class Load:
         )  # fmt: skip
 
     def wait(self) -> LoadSummary:
-        self.process.wait(timeout=600)
+        code = self.process.wait(timeout=600)
+        if not self.summary_path.exists():
+            raise RuntimeError(f"k6 wrote no summary (exit {code}); see its output above")
         return load_summary(json.loads(self.summary_path.read_text()))
 
 
