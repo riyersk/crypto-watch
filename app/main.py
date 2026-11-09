@@ -37,6 +37,7 @@ from app.live import (
 )
 from app.metrics import HttpMetrics, instrument
 from app.models import LoadedModel, ModelLoadError, ModelSource
+from app.predictions import PredictionLog, PredictionRecorder, enabled_from_env
 from app.predictor import Predictor
 from app.registry import MODEL_URI_ENV, RegistryClient
 from app.schemas import (
@@ -93,14 +94,21 @@ def utc_now() -> pd.Timestamp:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Run the shadow test in the background while the server is up (staging only)."""
-    loop: ShadowLoop | None = application.state.shadow_loop
-    if loop is not None:
+    """Run the background recorders while the server is up.
+
+    The shadow test runs on staging, the prediction log on production.
+    """
+    loops: list[ShadowLoop] = [
+        loop
+        for loop in (application.state.shadow_loop, application.state.prediction_loop)
+        if loop is not None
+    ]
+    for loop in loops:
         loop.start()
     try:
         yield
     finally:
-        if loop is not None:
+        for loop in loops:
             loop.stop()
 
 
@@ -186,6 +194,22 @@ def create_app(
             metrics,
         )
         application.state.shadow_loop = ShadowLoop(application.state.shadow, interval_from_env())
+
+    # Production records the served model's prediction for each hour (RECORD_PREDICTIONS).
+    application.state.prediction_log = None
+    application.state.prediction_loop = None
+    if enabled_from_env() and application.state.online_store is not None:
+        application.state.prediction_log = PredictionRecorder(
+            PredictionLog(application.state.online_store.client),
+            application.state.coin,
+            freshness,
+            lambda: application.state.model,
+            clock,
+            metrics,
+        )
+        application.state.prediction_loop = ShadowLoop(
+            application.state.prediction_log, interval_from_env(), name="prediction-log"
+        )
 
     @application.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:

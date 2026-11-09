@@ -96,6 +96,14 @@ class HttpMetrics:
             registry=self.registry,
         )
 
+        self.prediction_records = Counter(
+            "prediction_log_records",
+            "Prediction log checks by result: recorded, already_recorded, no_features, "
+            "no_model or error.",
+            ["result"],
+            registry=self.registry,
+        )
+
         self._model_labels: dict[str, tuple[str, str, str]] = {}
 
     def set_model(self, role: str, version: str, registry_version: str | None, loaded_at) -> None:

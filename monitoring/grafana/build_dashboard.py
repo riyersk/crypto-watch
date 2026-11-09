@@ -207,6 +207,55 @@ def dashboard() -> dict:
             "short",
             w=24,
         ),
+        # Production's delayed accuracy and the ops instance (no environment filter).
+        timeseries(
+            "Production macro-F1, last 7 days of resolved hours (model vs persistence)",
+            [target("crypto_watch_macro_f1", "{{predictor}}")],
+            0,
+            36,
+            "short",
+        ),
+        timeseries(
+            "Production predictions: resolved in the window, failed",
+            [
+                target("crypto_watch_resolved_hours", "resolved hours"),
+                target("crypto_watch_failed_predictions", "failed", "B"),
+            ],
+            12,
+            36,
+            "short",
+        ),
+        timeseries(
+            "Ops instance: memory available, disk free",
+            [
+                target(
+                    'node_memory_MemAvailable_bytes{job="ops"}'
+                    ' / node_memory_MemTotal_bytes{job="ops"}',
+                    "memory available",
+                ),
+                target(
+                    'node_filesystem_avail_bytes{job="ops", mountpoint="/"}'
+                    ' / node_filesystem_size_bytes{job="ops", mountpoint="/"}',
+                    "disk free",
+                    "B",
+                ),
+            ],
+            0,
+            44,
+            "percentunit",
+        ),
+        timeseries(
+            "Ops instance: CPU busy",
+            [
+                target(
+                    '1 - avg(rate(node_cpu_seconds_total{job="ops", mode="idle"}[5m]))',
+                    "CPU busy",
+                )
+            ],
+            12,
+            44,
+            "percentunit",
+        ),
     ]
     for number, panel in enumerate(panels, start=1):
         panel["id"] = number
