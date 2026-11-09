@@ -68,6 +68,17 @@ def timeseries(title: str, targets: list[dict], x: int, y: int, unit: str, w: in
     }
 
 
+def dashed(panel: dict, ref: str = "B") -> dict:
+    """Draw query ``ref``'s series dashed (e.g. thresholds next to the values)."""
+    panel["fieldConfig"]["overrides"].append(
+        {
+            "matcher": {"id": "byFrameRefID", "options": ref},
+            "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}],
+        }
+    )
+    return panel
+
+
 def thresholds(*steps: tuple[float | None, str]) -> dict:
     return {
         "mode": "absolute",
@@ -255,6 +266,28 @@ def dashboard() -> dict:
             12,
             44,
             "percentunit",
+        ),
+        dashed(
+            timeseries(
+                "Input drift: KS vs training data (dashed: thresholds)",
+                [
+                    target("crypto_watch_feature_drift_ks", "{{feature}}"),
+                    target("crypto_watch_feature_drift_threshold", "{{feature}} threshold", "B"),
+                ],
+                0,
+                52,
+                "short",
+            )
+        ),
+        timeseries(
+            "Input drift: consecutive hours over the threshold",
+            [
+                target("crypto_watch_feature_drift_hours", "{{feature}}"),
+                target("crypto_watch_drift_required_hours", "alert at", "B"),
+            ],
+            12,
+            52,
+            "short",
         ),
     ]
     for number, panel in enumerate(panels, start=1):

@@ -9,6 +9,8 @@ Prometheus on the ops instance scrapes `/metrics` on staging and production ever
 | Grafana (from Grafana's apt repository, held at the installed version) | `grafana-server.service`, `127.0.0.1:3000` | data source and dashboard: `monitoring/grafana/`; settings: `ops/systemd/grafana-server.service.d/crypto-watch.conf` |
 | node_exporter 1.9.1 | `node-exporter.service`, `127.0.0.1:9100`: the ops instance's CPU, memory and disk, plus metrics files in `/var/lib/node_exporter/textfile` | `ops/systemd/node-exporter.service` |
 | Delayed accuracy | `crypto-watch-accuracy.timer`, hourly at :10 | `model/accuracy.py`, `ops/systemd/crypto-watch-accuracy.*` |
+| Input drift | `crypto-watch-drift.timer`, hourly at :12; settings in `/etc/crypto-watch/monitoring.env` (root only) | `model/drift.py`, `monitoring/drift_thresholds.json`, `ops/systemd/crypto-watch-drift.*` |
+| Retraining on drift | `monitor.yml` on the CI runner, hourly at :52 | `.github/workflows/monitor.yml` |
 
 Memory is capped (Prometheus 512 MB, Grafana 384 MB, node_exporter 64 MB) so the 4 GB instance keeps room for the streamer, Redis and MLflow.
 
@@ -48,6 +50,46 @@ It writes them to a file node_exporter serves, so they reach Prometheus with the
 
 The numbers start meaning something once there are a few days of resolved hours: the alert below waits for 72.
 
+## Input drift and retraining
+
+Each hour, `model.drift` on the ops instance compares the last 168 hours of features with the production model's **training data**, feature by feature (two-sample KS). The training data is rebuilt exactly from the production version's MLflow run: its `data.as_of` (the archive as it was) and the bars it used. That's why the job reads MLflow, with the read-only `reader` account.
+
+**Thresholds are measured, not guessed.** `model.drift_thresholds` goes through the archive day by day, compares each week of features with the 60 days before it, and sets each feature's threshold at the 95th percentile of those statistics: a live week over it differs from the training data more than 95% of the archive's weeks differed from their recent past. The result, with how it was measured, is committed in `monitoring/drift_thresholds.json`. Measure again (and commit) as the archive grows:
+
+```bash
+aws s3 sync s3://crypto-watch-457663127228/raw data/raw --only-show-errors
+uv run python -m model.drift_thresholds --raw-root data/raw
+```
+
+**Sustained, then retrain.** A feature has to stay over its threshold for 6 consecutive hours (the job counts them; a production change starts the count again) before `FeatureDrift` fires. Then `monitor.yml`, hourly on the CI runner, sees the alert in Prometheus and sends `drift-detected` to `ct-model.yml`, unless retraining already started in the last 24 hours. It uses the run's own short-lived token; no GitHub token is stored on the ops instance. Its job summary says what it decided.
+
+| Metric | Meaning |
+|---|---|
+| `crypto_watch_feature_drift_ks{feature}`, `crypto_watch_feature_drift_threshold{feature}` | KS statistic vs the training data, and the threshold (after any demo scaling) |
+| `crypto_watch_feature_drift_hours{feature}`, `crypto_watch_drift_required_hours` | Consecutive hours over, and how many fire the alert |
+| `crypto_watch_drift_reference_info{registry_version}` | Which production model's training data is the reference |
+| `crypto_watch_drift_last_run_timestamp_seconds` | When the job last ran |
+
+### Injecting drift for the demo
+
+Real drift takes days to build. To show the loop in minutes, scale every threshold down and require one hour, on the ops instance:
+
+```bash
+sudo sed -i -e 's/^DRIFT_THRESHOLD_SCALE=.*/DRIFT_THRESHOLD_SCALE=0.01/' \
+  -e 's/^DRIFT_REQUIRED_HOURS=.*/DRIFT_REQUIRED_HOURS=1/' /etc/crypto-watch/monitoring.env
+sudo systemctl start crypto-watch-drift.service
+```
+
+`FeatureDrift` fires within a minute (Prometheus scrapes, then evaluates); then run `gh workflow run monitor.yml` from your Mac (or wait for :52) and watch `ct-model` start. Put the settings back right after:
+
+```bash
+sudo sed -i -e 's/^DRIFT_THRESHOLD_SCALE=.*/DRIFT_THRESHOLD_SCALE=1/' \
+  -e 's/^DRIFT_REQUIRED_HOURS=.*/DRIFT_REQUIRED_HOURS=6/' /etc/crypto-watch/monitoring.env
+sudo systemctl start crypto-watch-drift.service
+```
+
+The live data isn't touched: the injection makes the detector more sensitive, which the demo should say.
+
 ## Alerts
 
 `monitoring/prometheus/rules/crypto-watch.yml`. They show in Prometheus (`/alerts`) and Grafana; nothing sends notifications.
@@ -66,6 +108,8 @@ The numbers start meaning something once there are a few days of resolved hours:
 | `AccuracyJobStale` | The delayed-accuracy job hasn't run in 3 hours |
 | `PredictionLogStalled` | No production prediction has resolved in 12 hours |
 | `OpsMemoryLow`, `OpsDiskLow` | The ops instance has under 10% memory or 15% disk free, for 10 minutes |
+| `FeatureDrift` | A feature has been over its drift threshold for 6 consecutive hours; starts retraining |
+| `DriftJobStale` | The input-drift job hasn't run in 3 hours |
 
 CI checks the config and rules with `promtool` (same version as here) on every PR.
 
@@ -212,6 +256,36 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
     ```
 
     Step 5's target check now lists `ops up` too.
+
+12. **Give the drift job MLflow's `reader` account** (on the ops instance). The password is in your password manager (from the MLflow setup); `read -s` takes it without showing it. The file is root-only; systemd reads it for the job.
+
+    ```bash
+    read -s READER_PW
+    sudo install -m 600 /dev/null /etc/crypto-watch/monitoring.env
+    printf 'MLFLOW_TRACKING_URI=http://127.0.0.1:5000\nMLFLOW_TRACKING_USERNAME=reader\nMLFLOW_TRACKING_PASSWORD=%s\nDRIFT_THRESHOLD_SCALE=1\nDRIFT_REQUIRED_HOURS=6\n' "$READER_PW" \
+      | sudo tee /etc/crypto-watch/monitoring.env >/dev/null
+    unset READER_PW
+    sudo ls -l /etc/crypto-watch/monitoring.env
+    ```
+
+    Expect `-rw-------` and owner `root`.
+
+13. **Start the drift job** (on the ops instance):
+
+    ```bash
+    cd /opt/crypto-watch
+    sudo cp ops/systemd/crypto-watch-drift.service ops/systemd/crypto-watch-drift.timer /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now crypto-watch-drift.timer
+    sudo systemctl start crypto-watch-drift.service
+    journalctl -u crypto-watch-drift.service -n 3 --no-pager
+    ```
+
+    The log's JSON line names the reference model (`crypto-watch-regime/3`, or whichever is in production), each feature's statistic and threshold, and `"drifting": []` unless something already drifts.
+
+14. **Reload Prometheus** for the drift rules: `sudo systemctl reload crypto-watch-prometheus`.
+
+`monitor.yml` needs nothing set up: it runs hourly once merged, and reaches Prometheus through step 1's rule.
 
 ## Using it
 
