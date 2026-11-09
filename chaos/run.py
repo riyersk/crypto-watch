@@ -731,14 +731,20 @@ def expand(names: list[str]) -> list[str]:
 # ---- Reporting ----------------------------------------------------------------
 
 
+def short(text: str, limit: int = 240) -> str:
+    """One line, at most ``limit`` characters, for the results table (results.json keeps it all)."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def markdown(results: list[Result]) -> str:
     lines = ["## Chaos suite (staging)", "", "| Scenario | Result | Checks |", "|---|---|---|"]
     for r in results:
         if r.error:
-            detail = f"error: {r.error}"
+            detail = f"error: {short(r.error)}"
         else:
             detail = "<br>".join(
-                f"{'pass' if c.passed else '**fail**'}: {c.detail}" for c in r.checks
+                f"{'pass' if c.passed else '**fail**'}: {short(c.detail)}" for c in r.checks
             )
         lines.append(f"| {r.scenario} | {'pass' if r.passed else '**fail**'} | {detail} |")
     return "\n".join(lines) + "\n"
