@@ -1,0 +1,245 @@
+"""MLflow side of the model pipeline (cd-model.yml): what to do next, and recording results.
+
+    python -m model.cd next                          # action=..., version=..., production=...
+    python -m model.cd record-check --version 7 --result health.json
+    python -m model.cd record-shadow --version 7 --result shadow.json
+    python -m model.cd record-promotion --version 7 --previous 3 --outcome promoted
+
+Every result is a tag on the model version, plus Markdown for the job summary
+(``--summary``, default stdout). The checks themselves run on the hosts
+(``app.checks``); this module only talks to MLflow, so it runs on the CI runner.
+
+The candidate's progress, as tags on its version:
+
+    staging_check   passed | failed      health check after it reached staging
+    shadow_test     passed | failed      shadow window evaluated
+    promotion       promoted | rolled_back | rollback_failed
+"""
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+from mlflow import MlflowClient
+
+from model.tracking import REGISTERED_MODEL
+from model.validate import PRODUCTION, STAGING
+
+
+@dataclass(frozen=True)
+class Plan:
+    action: str  # evaluate, promote or none
+    version: str | None
+    production: str | None
+    reason: str
+
+    def outputs(self) -> str:
+        return (
+            f"action={self.action}\nversion={self.version or ''}\n"
+            f"production={self.production or ''}\n"
+        )
+
+
+DEFAULT_HOURS = 72
+
+
+def now() -> str:
+    return pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
+
+
+def plan(client: MlflowClient, hours: int = DEFAULT_HOURS, at: pd.Timestamp | None = None) -> Plan:
+    """What the hourly run should do for the version staging points to.
+
+    The shadow window is evaluated once ``hours`` have passed since the staging
+    check (when recording started), so the hours before need no SSH at all.
+    """
+    at = at if at is not None else pd.Timestamp.now(tz="UTC")
+    aliases = client.get_registered_model(REGISTERED_MODEL).aliases
+    version, production = aliases.get(STAGING), aliases.get(PRODUCTION)
+    if version is None:
+        return Plan("none", None, production, "No version has the staging alias.")
+    if version == production:
+        return Plan("none", version, production, f"Version {version} is already in production.")
+
+    tags = client.get_model_version(REGISTERED_MODEL, version).tags
+    check, shadow = tags.get("staging_check"), tags.get("shadow_test")
+    if check is None:
+        reason = f"Version {version} hasn't had its staging check (run cd-model: check-staging)."
+        return Plan("none", version, production, reason)
+    if check != "passed":
+        reason = f"Version {version} failed its staging check; it won't be promoted."
+        return Plan("none", version, production, reason)
+    if shadow is None:
+        checked_at = tags.get("staging_check_at")
+        due = pd.Timestamp(checked_at) + pd.Timedelta(hours=hours) if checked_at else at
+        if at < due:
+            left = (due - at).total_seconds() / 3600
+            reason = (
+                f"Version {version}'s shadow test is running: {hours}-hour window, "
+                f"about {left:.0f} hours left (due {due.isoformat()})."
+            )
+            return Plan("none", version, production, reason)
+        return Plan("evaluate", version, production, f"Evaluating version {version}'s shadow test.")
+    if shadow != "passed":
+        reason = f"Version {version} failed its shadow test; it won't be promoted."
+        return Plan("none", version, production, reason)
+    if "promotion" not in tags:
+        return Plan("promote", version, production, f"Promoting version {version}.")
+    return Plan("none", version, production, f"Version {version}: promotion {tags['promotion']}.")
+
+
+def set_tags(client: MlflowClient, version: str, tags: dict[str, str]) -> None:
+    for key, value in tags.items():
+        client.set_model_version_tag(REGISTERED_MODEL, version, key, value)
+
+
+def load_result(path: Path) -> dict:
+    """JSON from app.checks; a check that didn't run (no or bad output) counts as failed."""
+    try:
+        result = json.loads(path.read_text())
+        if isinstance(result, dict) and "status" in result:
+            return result
+    except (OSError, ValueError):
+        pass
+    return {
+        "status": "failed",
+        "checks": [
+            {"name": "run", "passed": False, "detail": "The check didn't run; see the step's log"}
+        ],
+    }
+
+
+def check_table(checks: list[dict]) -> list[str]:
+    lines = ["| Check | Result | Detail |", "|---|---|---|"]
+    for c in checks:
+        mark = "pass" if c["passed"] else "**fail**"
+        lines.append(f"| {c['name']} | {mark} | {c['detail'].replace('|', '/')} |")
+    return lines
+
+
+def record_check(client: MlflowClient, version: str, result: dict) -> str:
+    """Tag the staging health check's result; returns the summary."""
+    status = result.get("status", "failed")
+    failed = [c["name"] for c in result.get("checks", []) if not c["passed"]]
+    tags = {"staging_check": status, "staging_check_at": now()}
+    if failed:
+        tags["staging_check_failed"] = ", ".join(failed)
+    set_tags(client, version, tags)
+
+    lines = [f"## Staging check: version {version} {status}", ""]
+    lines.append(
+        "Health check on the code in production. The shadow test is running on staging."
+        if status == "passed"
+        else "Version stays on staging but won't be promoted; production is unchanged."
+    )
+    return "\n".join([*lines, "", *check_table(result.get("checks", []))]) + "\n"
+
+
+def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
+    """Tag the shadow test's result once decided; returns the summary."""
+    status = result["status"]
+    if status == "waiting":
+        return (
+            f"## Shadow test: version {version} waiting\n\n"
+            f"{result.get('records', 0)} of {result.get('hours', '?')} hours recorded so far.\n"
+        )
+    tags = {
+        "shadow_test": status,
+        "shadow_test_at": now(),
+        "shadow_hours": str(result.get("records", 0)),
+        "shadow_vs_production_version": str(result.get("champion") or ""),
+    }
+    for key in ("p99_ms", "max_share", "max_ks"):
+        if key in result:
+            tags[f"shadow_{key}"] = str(result[key])
+    set_tags(client, version, tags)
+
+    lines = [f"## Shadow test: version {version} {status}", ""]
+    period = f"{result.get('first_hour')} to {result.get('last_hour')}"
+    lines.append(
+        f"{result.get('records', 0)} hours, {period}, "
+        f"against {result.get('champion') or 'no production model'}."
+    )
+    lines.append(
+        "Promoting to production next."
+        if status == "passed"
+        else "Blocked: production is unchanged."
+    )
+    return "\n".join([*lines, "", *check_table(result.get("checks", []))]) + "\n"
+
+
+def record_promotion(
+    client: MlflowClient, version: str, previous: str | None, outcome: str, detail: str = ""
+) -> str:
+    """Tag how the promotion ended; returns the summary."""
+    set_tags(client, version, {"promotion": outcome, "promotion_at": now()})
+    if outcome == "promoted":
+        text = f"Production serves version {version} (was {previous or 'none'})."
+    elif outcome == "rolled_back":
+        text = (
+            f"Production didn't report version {version} in time, so the alias moved back to "
+            f"version {previous} and production reloaded it."
+        )
+    else:
+        text = f"Production didn't report version {version}, and rolling back failed."
+    lines = [f"## Promotion: {outcome.replace('_', ' ')}", "", text]
+    if detail:
+        lines += ["", detail]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--summary", type=Path, help="append Markdown here (default: stdout)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    next_cmd = commands.add_parser("next", help="print the hourly run's plan as key=value lines")
+    next_cmd.add_argument("--hours", type=int, default=DEFAULT_HOURS, help="shadow window")
+    next_cmd.add_argument("--output", type=Path, help="append key=value lines here")
+    for name in ("record-check", "record-shadow"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("--version", required=True)
+        cmd.add_argument("--result", type=Path, required=True, help="JSON from app.checks")
+        cmd.add_argument("--status-output", type=Path, help="append status=<status> here")
+    promotion_cmd = commands.add_parser("record-promotion")
+    promotion_cmd.add_argument("--version", required=True)
+    promotion_cmd.add_argument("--previous", default="")
+    promotion_cmd.add_argument(
+        "--outcome", required=True, choices=["promoted", "rolled_back", "rollback_failed"]
+    )
+    promotion_cmd.add_argument("--detail", default="")
+    args = parser.parse_args(argv)
+
+    client = MlflowClient()
+    if args.command == "next":
+        result = plan(client, args.hours)
+        if args.output:
+            with args.output.open("a") as out:
+                out.write(result.outputs())
+        else:
+            print(result.outputs(), end="")
+        summary = f"## Model pipeline\n\n{result.reason}\n"
+    elif args.command in ("record-check", "record-shadow"):
+        checked = load_result(args.result)
+        record = record_check if args.command == "record-check" else record_shadow
+        summary = record(client, args.version, checked)
+        if args.status_output:
+            with args.status_output.open("a") as out:
+                out.write(f"status={checked['status']}\n")
+    else:
+        summary = record_promotion(
+            client, args.version, args.previous or None, args.outcome, args.detail
+        )
+
+    if args.summary:
+        with args.summary.open("a") as out:
+            out.write(summary)
+    else:
+        print(summary)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

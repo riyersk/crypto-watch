@@ -1,0 +1,319 @@
+name: cd-model
+
+# Continuous delivery of models: takes the candidate the `staging` alias points
+# to into production.
+#
+#   check-staging  After ct-model.yml moves `staging` (or by hand): reload
+#                  staging, which then serves the candidate and records the
+#                  shadow test, and run the model health check on the code
+#                  production runs.
+#   hourly         Once the candidate's shadow window is complete, evaluate it.
+#                  Pass: move `production`, reload production, and roll back
+#                  unless /health reports the new version within 30 seconds.
+#                  Fail: blocked, production unchanged.
+#
+# The checks run on the hosts (app/checks.py via ops/cd-model/), so nothing is
+# opened to CI beyond the SSH Ansible already uses. Results are tags on the
+# model version and job summaries. See docs/ops/retraining.md.
+
+on:
+  workflow_run:
+    workflows: [ct-model]
+    types: [completed]
+  schedule:
+    - cron: "41 * * * *"  # hourly; hour H's window is in Redis a few minutes after H
+  workflow_dispatch:
+    inputs:
+      action:
+        description: hourly runs the hourly step now; check-staging after moving staging by hand
+        type: choice
+        options: [hourly, check-staging]
+        default: hourly
+
+concurrency:
+  # Separate groups: a queued hourly run must never replace a queued staging check.
+  group: >-
+    ${{ (github.event_name == 'workflow_run' || inputs.action == 'check-staging')
+    && 'cd-model-check' || 'cd-model-hourly' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The CI runner reaches MLflow on the ops instance over the VPC.
+  MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_PRIVATE_URI }}
+  MLFLOW_TRACKING_USERNAME: pipeline
+  MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_PIPELINE_PASSWORD }}
+  STAGING_HOST: ${{ vars.STAGING_PRIVATE_IP }}
+  PRODUCTION_HOST: ${{ vars.PRODUCTION_PRIVATE_IP }}
+  MODEL_NAME: crypto-watch-regime
+  # Limits; repository variables override them (e.g. SHADOW_HOURS=3 for a demo).
+  HEALTH_P99_MS: ${{ vars.HEALTH_P99_MS || '200' }}
+  HEALTH_MAX_MEMORY_MB: ${{ vars.HEALTH_MAX_MEMORY_MB || '600' }}
+  SHADOW_HOURS: ${{ vars.SHADOW_HOURS || '72' }}
+  SHADOW_P99_MS: ${{ vars.SHADOW_P99_MS || '200' }}
+  SHADOW_MAX_SHARE: ${{ vars.SHADOW_MAX_SHARE || '0.9' }}
+  SHADOW_MAX_KS: ${{ vars.SHADOW_MAX_KS || '0.5' }}
+  PROMOTION_TIMEOUT_SECONDS: "30"
+
+jobs:
+  # ---- After the candidate reaches staging ----
+
+  reload-staging:
+    name: reload staging with the candidate
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      || (github.event_name == 'workflow_dispatch' && inputs.action == 'check-staging')
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: staging
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.reload.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          echo "DEPLOY_KEY=$RUNNER_TEMP/deploy_key" >> "$GITHUB_ENV"
+
+      - id: reload
+        name: POST /reload on staging
+        run: |
+          ops/cd-model/on-host.sh "$STAGING_HOST" reload > "$RUNNER_TEMP/reload.json"
+          cat "$RUNNER_TEMP/reload.json"; echo
+          python3 - "$RUNNER_TEMP/reload.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          body = json.load(open(sys.argv[1]))
+          if "model_registry_version" not in body:
+              print(f"::error::Staging rejected the reload: {body.get('detail', body)}", file=sys.stderr)
+              sys.exit(1)
+          print("version=" + body["model_registry_version"].rpartition("/")[2])
+          champion = (body.get("champion") or {}).get("model_registry_version") or "none"
+          with open(sys.argv[1] + ".md", "w") as out:
+              out.write(
+                  f"Staging reloaded: serves {body['model_registry_version']} "
+                  f"({body['status']}), champion {champion}.\n"
+              )
+          PY
+          cat "$RUNNER_TEMP/reload.json.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
+
+  health-check:
+    name: model health check on production's code
+    needs: reload-staging
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: production
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.reload-staging.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          echo "DEPLOY_KEY=$RUNNER_TEMP/deploy_key" >> "$GITHUB_ENV"
+
+      - name: Health check (production's image, the staging candidate)
+        # A failed check exits 1 but still prints its result, which the next step records.
+        continue-on-error: true
+        run: >-
+          ops/cd-model/on-host.sh "$PRODUCTION_HOST" check
+          --model-uri "models:/$MODEL_NAME@staging" --expect-version "$VERSION"
+          --max-p99-ms "$HEALTH_P99_MS" --max-memory-mb "$HEALTH_MAX_MEMORY_MB"
+          > "$RUNNER_TEMP/health.json"
+
+      - id: record
+        name: Record the result on the model version
+        run: >-
+          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
+          record-check --version "$VERSION" --result "$RUNNER_TEMP/health.json"
+          --status-output "$GITHUB_OUTPUT"
+
+      - name: Failed?
+        if: steps.record.outputs.status != 'passed'
+        run: |
+          echo "::error::Version $VERSION failed its health check; it won't be promoted."
+          exit 1
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
+
+  # ---- Hourly: evaluate the shadow test, then promote ----
+
+  plan:
+    name: what to do this hour
+    if: >-
+      github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch' && inputs.action == 'hourly')
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      version: ${{ steps.plan.outputs.version }}
+      production: ${{ steps.plan.outputs.production }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
+
+      - id: plan
+        name: Read the candidate's progress from MLflow
+        run: >-
+          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
+          next --hours "$SHADOW_HOURS" --output "$GITHUB_OUTPUT"
+
+  shadow:
+    name: evaluate the shadow test
+    needs: plan
+    if: needs.plan.outputs.action == 'evaluate'
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: staging
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    outputs:
+      status: ${{ steps.evaluate.outputs.status }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          echo "DEPLOY_KEY=$RUNNER_TEMP/deploy_key" >> "$GITHUB_ENV"
+
+      - id: evaluate
+        name: Evaluate the records on staging
+        run: |
+          ops/cd-model/on-host.sh "$STAGING_HOST" evaluate --challenger "$MODEL_NAME/$VERSION" \
+            --hours "$SHADOW_HOURS" --max-p99-ms "$SHADOW_P99_MS" \
+            --max-share "$SHADOW_MAX_SHARE" --max-ks "$SHADOW_MAX_KS" > "$RUNNER_TEMP/shadow.json"
+          python3 -c 'import json, sys; print("status=" + json.load(open(sys.argv[1]))["status"])' \
+            "$RUNNER_TEMP/shadow.json" >> "$GITHUB_OUTPUT"
+
+      - name: Record the result on the model version
+        run: >-
+          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
+          record-shadow --version "$VERSION" --result "$RUNNER_TEMP/shadow.json"
+
+      # Only after the result is recorded: the records can't be evaluated again.
+      - name: Delete the decided records
+        if: steps.evaluate.outputs.status != 'waiting'
+        run: ops/cd-model/on-host.sh "$STAGING_HOST" decide --challenger "$MODEL_NAME/$VERSION"
+
+      - name: Blocked?
+        if: steps.evaluate.outputs.status == 'failed'
+        run: |
+          echo "::error::Version $VERSION failed its shadow test; production is unchanged."
+          exit 1
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
+
+  promote:
+    name: promote to production
+    needs: [plan, shadow]
+    if: >-
+      !cancelled() && (needs.plan.outputs.action == 'promote'
+      || (needs.shadow.result == 'success' && needs.shadow.outputs.status == 'passed'))
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    environment: production
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PREVIOUS: ${{ needs.plan.outputs.production }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
+
+      - name: Deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          echo "DEPLOY_KEY=$RUNNER_TEMP/deploy_key" >> "$GITHUB_ENV"
+
+      - name: Move the production alias
+        run: uv run --no-sync python -m model.promote --version "$VERSION"
+
+      - id: serving
+        name: Reload production; /health must report the new version in time
+        run: |
+          if ops/cd-model/wait-for-version.sh "$PRODUCTION_HOST" "$MODEL_NAME/$VERSION"; then
+            echo "serving=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "serving=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: rollback
+        name: Roll back the alias and reload
+        if: steps.serving.outputs.serving != 'true'
+        run: |
+          if [ -z "$PREVIOUS" ]; then
+            echo "::error::No previous production version to roll back to."
+            echo "outcome=rollback_failed" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          uv run --no-sync python -m model.promote --version "$PREVIOUS"
+          if ops/cd-model/wait-for-version.sh "$PRODUCTION_HOST" "$MODEL_NAME/$PREVIOUS"; then
+            echo "outcome=rolled_back" >> "$GITHUB_OUTPUT"
+          else
+            echo "outcome=rollback_failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Record the result on the model version
+        env:
+          OUTCOME: ${{ steps.serving.outputs.serving == 'true' && 'promoted' || steps.rollback.outputs.outcome }}
+        run: |
+          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY" \
+            record-promotion --version "$VERSION" --previous "$PREVIOUS" --outcome "$OUTCOME"
+          if [ "$OUTCOME" != promoted ]; then
+            echo "::error::Promotion of version $VERSION: $OUTCOME"
+            exit 1
+          fi
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"

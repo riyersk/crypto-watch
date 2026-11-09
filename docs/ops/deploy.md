@@ -42,7 +42,7 @@ uv run ansible-playbook playbooks/deploy.yml --limit staging -e image=<image@dig
 
 ## Swapping the model without a deploy
 
-A deploy changes the **code** (a new container). A new **model** doesn't need one: `POST /reload` makes the running container fetch whatever its alias now points to, check it (it must load and return valid probabilities on test windows), and swap it in. If the new model fails, it's rejected and the current one keeps serving. The retraining and promotion pipelines call it (#69); by hand, on the host:
+A deploy changes the **code** (a new container). A new **model** doesn't need one: `POST /reload` makes the running container fetch whatever its alias now points to, check it (it must load and return valid probabilities on test windows), and swap it in. If the new model fails, it's rejected and the current one keeps serving. `cd-model.yml` calls it on staging when a candidate arrives and on production when it promotes ([retraining.md](retraining.md#after-staging-cd-modelyml)); by hand, on the host:
 
 ```bash
 ssh crypto-staging 'curl -s -X POST -H "Authorization: Bearer $(sudo sed -n "s/^RELOAD_TOKEN=//p" /etc/crypto-watch/app.env)" localhost/reload; echo'
