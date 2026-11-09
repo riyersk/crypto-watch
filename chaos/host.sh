@@ -57,10 +57,11 @@ live_model_file() {
   echo "$CACHE_DIR/$version/model.pt"
 }
 unblock_all() {
+  # `|| true` after grep: finding no chaos rules (the usual case) isn't an error.
   local chain rule
   for chain in DOCKER-USER OUTPUT; do
-    sudo iptables -S "$chain" 2>/dev/null | grep -- "$CHAOS_TAG" | sed 's/^-A/-D/' |
-      while read -r rule; do eval "sudo iptables $rule"; done
+    { sudo iptables -S "$chain" 2>/dev/null | grep -- "$CHAOS_TAG" || true; } |
+      sed 's/^-A/-D/' | while read -r rule; do eval "sudo iptables $rule"; done
   done
 }
 container() { echo "crypto-watch-$1"; }
@@ -79,6 +80,7 @@ status() {
       state=missing restarts=0 oom=false
     fi
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${PORTS[$slot]}/health" || true)
+    code=$(( 10#${code:-0} ))  # a timeout gives "000", which isn't a JSON number
     [ $first -eq 1 ] || printf ', '
     first=0
     printf '"%s": {"state": "%s", "restarts": %s, "oom_killed": %s, "health": %s}' \
@@ -191,9 +193,13 @@ while True:
     df -h / >&2
     ;;
   restore)
-    sudo systemctl stop chaos-stress.service 2>/dev/null || true
+    # Every step is attempted whatever happened before it; restore fails only
+    # if something it attempted is still in place afterwards.
+    set +e
+    sudo systemctl stop chaos-stress.service 2>/dev/null
     unblock_all
-    sudo tc qdisc del dev "$(egress_if)" root 2>/dev/null || true
+    dev=$(egress_if)
+    sudo tc qdisc del dev "$dev" root 2>/dev/null
     sudo rm -f "$FILL_FILE"
     for slot in blue green; do
       name=$(container "$slot")
@@ -202,6 +208,17 @@ while True:
         sudo docker start "$name" >/dev/null
       fi
     done
+    left=""
+    systemctl is-active --quiet chaos-stress.service && left+=" stress-ng"
+    sudo iptables -S DOCKER-USER 2>/dev/null | grep -q -- "$CHAOS_TAG" && left+=" iptables"
+    sudo iptables -S OUTPUT 2>/dev/null | grep -q -- "$CHAOS_TAG" && left+=" iptables(OUTPUT)"
+    sudo tc qdisc show dev "$dev" | grep -q netem && left+=" netem"
+    [ -e "$FILL_FILE" ] && left+=" fill-file"
+    set -e
+    if [ -n "$left" ]; then
+      echo "Still in place after restore:$left" >&2
+      exit 5
+    fi
     status
     ;;
   *)

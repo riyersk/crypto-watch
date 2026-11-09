@@ -233,3 +233,14 @@ def test_main_accepts_a_group(tmp_path, monkeypatch):
 
     assert run.main(["--host", "10.0.0.1", "--out", str(tmp_path), "release"]) == 0
     assert ran == run.GROUPS["release"]
+
+
+def test_long_details_are_shortened_to_one_line_in_the_table():
+    result = run.Result("corrupt-model")
+    result.check("rejected", True, "Can't load model.pt:\n" + "x" * 500)
+
+    row = run.markdown([result]).splitlines()[-1]
+
+    assert "\n" not in row
+    assert row.count("x") < 250
+    assert "…" in row
