@@ -58,6 +58,17 @@ def test_the_shadow_window_is_evaluated_once_its_hours_have_passed(candidate):
     assert (due.action, due.version, due.production) == ("evaluate", "2", "1")
 
 
+def test_a_short_window_waits_for_the_hours_the_statistics_need(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+
+    early = cd.plan(candidate, hours=3, at=CHECKED + pd.Timedelta(hours=5), min_stat_hours=24)
+    due = cd.plan(candidate, hours=3, at=CHECKED + pd.Timedelta(hours=24), min_stat_hours=24)
+
+    assert early.action == "none"
+    assert "24-hour window" in early.reason
+    assert due.action == "evaluate"
+
+
 def test_a_passed_shadow_test_is_promoted_once(candidate):
     tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
     tag(candidate, shadow_test="passed")

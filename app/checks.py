@@ -155,16 +155,18 @@ def evaluate(
     min_stat_hours: int = DEFAULT_MIN_STAT_HOURS,
     share_margin: float = DEFAULT_SHARE_MARGIN,
 ) -> dict:
-    """Judge a challenger's shadow records once there are ``hours`` of them.
+    """Judge a challenger's shadow records once there's enough data to decide.
 
-    Errors and latency are judged on any number of hours. The two statistical
-    checks (class share, KS) need ``min_stat_hours`` scored hours: with 4 pairs
-    a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for
-    every hour is ordinary. Below that they're skipped and say so, so a short
-    (demo) window tests only the operational side.
+    Enough means ``hours`` recorded hours and at least ``min_stat_hours``: the
+    class-share and KS checks mean nothing on fewer (with 4 pairs a KS
+    statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for every
+    hour is ordinary). Until then the result is ``waiting``: nothing is
+    decided, and the shadow test keeps recording. A few disturbed hours (a
+    chaos run on staging, say) can't decide it either.
     """
-    result: dict = {"records": len(records), "hours": hours}
-    if len(records) < hours:
+    needed = max(hours, min_stat_hours)
+    result: dict = {"records": len(records), "hours": needed}
+    if len(records) < needed:
         return {**result, "status": "waiting", "checks": []}
     result["first_hour"] = records[0].bar_time.isoformat()
     result["last_hour"] = records[-1].bar_time.isoformat()
@@ -201,8 +203,8 @@ def evaluate(
     result["median_ms"] = round(median, 3)
     result["slowest_ms"] = round(slowest, 3)
 
-    if len(scored) < min_stat_hours:
-        skipped = f"skipped: {len(scored)} hours is too few (needs {min_stat_hours})"
+    if len(scored) < min_stat_hours:  # only when hours failed, which already fails the test
+        skipped = f"skipped: only {len(scored)} hours scored (needs {min_stat_hours})"
         checks += [Check("class_share", True, skipped), Check("ks", True, skipped)]
         return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 

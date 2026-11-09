@@ -52,13 +52,22 @@ def now() -> str:
     return pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
 
 
-def plan(client: MlflowClient, hours: int = DEFAULT_HOURS, at: pd.Timestamp | None = None) -> Plan:
+def plan(
+    client: MlflowClient,
+    hours: int = DEFAULT_HOURS,
+    at: pd.Timestamp | None = None,
+    min_stat_hours: int = 0,
+) -> Plan:
     """What the hourly run should do for the version staging points to.
 
-    The shadow window is evaluated once ``hours`` have passed since the staging
-    check (when recording started), so the hours before need no SSH at all.
+    The shadow window is evaluated once ``hours`` (at least ``min_stat_hours``,
+    the data the statistical checks need) have passed since the staging check,
+    when recording started, so the hours before need no SSH at all. If the
+    evaluation then finds too few recorded hours, it waits and the next hourly
+    run tries again.
     """
     at = at if at is not None else pd.Timestamp.now(tz="UTC")
+    hours = max(hours, min_stat_hours)
     aliases = client.get_registered_model(REGISTERED_MODEL).aliases
     version, production = aliases.get(STAGING), aliases.get(PRODUCTION)
     if version is None:
@@ -217,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     next_cmd = commands.add_parser("next", help="print the hourly run's plan as key=value lines")
     next_cmd.add_argument("--hours", type=int, default=DEFAULT_HOURS, help="shadow window")
+    next_cmd.add_argument(
+        "--min-stat-hours", type=int, default=0, help="hours the statistical checks need"
+    )
     next_cmd.add_argument("--output", type=Path, help="append key=value lines here")
     for name in ("record-check", "record-shadow"):
         cmd = commands.add_parser(name)
@@ -243,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     client = MlflowClient()
     if args.command == "next":
-        result = plan(client, args.hours)
+        result = plan(client, args.hours, min_stat_hours=args.min_stat_hours)
         if args.output:
             with args.output.open("a") as out:
                 out.write(result.outputs())

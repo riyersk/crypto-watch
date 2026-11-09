@@ -89,13 +89,15 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | `HEALTH_MAX_MEMORY_MB` | 600 |
 
 ```bash
-gh variable set SHADOW_HOURS --body 3      # demo
+gh variable set SHADOW_HOURS --body 24     # demo: the shortest window that decides
 gh variable delete SHADOW_HOURS            # back to 72
 ```
 
+For a demo, put the candidate on staging the day before: a promotion needs at least 24 hours of shadow data (below).
+
 The hourly run checks the window against the time of the staging check, so a shorter window applies to the candidate already on staging too.
 
-Short windows: the class-share and KS checks need 24 scored hours (`SHADOW_MIN_STAT_HOURS`) to mean anything. With 4 pairs a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for every hour is ordinary, so below that they're skipped and the summary says so: a short demo window tests errors and latency only. Class share also compares with the champion: a candidate fails only if its most-predicted regime is above 90% **and** more than 10 points (`SHADOW_SHARE_MARGIN`) above the champion's share of it, since being as one-sided as the model already serving isn't a regression.
+**Enough data before deciding.** The class-share and KS checks need 24 hours (`SHADOW_MIN_STAT_HOURS`) to mean anything: with 4 pairs a KS statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for every hour is ordinary. So a candidate is only decided once it has `SHADOW_HOURS` recorded hours **and** at least 24; until then the evaluation says `waiting`, nothing is tagged or deleted, the shadow test keeps recording, and the next hourly run tries again. A shorter `SHADOW_HOURS` therefore can't make a promotion faster than 24 hours. A few hours disturbed by a chaos run on staging can't decide it either: latency is judged on the median of all the hours. Class share also compares with the champion: a candidate fails only if its most-predicted regime is above 90% **and** more than 10 points (`SHADOW_SHARE_MARGIN`) above the champion's share of it, since being as one-sided as the model already serving isn't a regression.
 
 ### Testing a version again
 

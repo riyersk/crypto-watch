@@ -186,7 +186,8 @@ jobs:
         name: Read the candidate's progress from MLflow
         run: >-
           uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
-          next --hours "$SHADOW_HOURS" --output "$GITHUB_OUTPUT"
+          next --hours "$SHADOW_HOURS" --min-stat-hours "$SHADOW_MIN_STAT_HOURS"
+          --output "$GITHUB_OUTPUT"
 
   shadow:
     name: evaluate the shadow test

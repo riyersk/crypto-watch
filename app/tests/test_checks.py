@@ -184,26 +184,25 @@ def test_one_slow_hour_doesnt_fail_latency_but_a_slow_model_does():
         one_slow[2].champion,
     )
 
-    passed = {c["name"]: c for c in checks.evaluate(one_slow, hours=4)["checks"]}
-    failed = {c["name"]: c for c in checks.evaluate(records(4, latency=250.0), hours=4)["checks"]}
+    passed = {c["name"]: c for c in checks.evaluate(one_slow, hours=4, min_stat_hours=4)["checks"]}
+    slow = checks.evaluate(records(4, latency=250.0), hours=4, min_stat_hours=4)
+    failed = {c["name"]: c for c in slow["checks"]}
 
     assert passed["latency"]["passed"]
     assert "slowest 238.4 ms" in passed["latency"]["detail"]
     assert not failed["latency"]["passed"]
 
 
-def test_a_short_window_judges_only_errors_and_latency():
+def test_a_short_window_waits_for_enough_data_instead_of_deciding():
     # The real case: 4 hours, the candidate said "flat" every time, and its
     # probabilities sat just above the champion's, so KS was 1.0 on every regime.
     short = records(4, tops=["flat"] * 4, champion_tops=["bearish"] * 4)
 
     result = checks.evaluate(short, hours=4)
 
-    assert result["status"] == "passed"
-    by_name = {c["name"]: c for c in result["checks"]}
-    assert by_name["errors"]["passed"] and by_name["latency"]["passed"]
-    assert by_name["class_share"]["detail"].startswith("skipped: 4 hours is too few")
-    assert by_name["ks"]["detail"].startswith("skipped")
+    assert result["status"] == "waiting"
+    assert result["hours"] == checks.DEFAULT_MIN_STAT_HOURS
+    assert result["checks"] == []
 
 
 def test_a_candidate_as_one_sided_as_the_champion_passes_class_share():
@@ -225,7 +224,7 @@ def test_a_candidate_much_more_one_sided_than_the_champion_fails_class_share():
 
 
 def test_every_hour_failing_is_a_failure():
-    result = checks.evaluate(records(4, errors=4), hours=4)
+    result = checks.evaluate(records(4, errors=4), hours=4, min_stat_hours=4)
 
     assert result["status"] == "failed"
 
@@ -245,7 +244,8 @@ def test_cli_evaluates_then_decides(redis_store, capsys):
     for record in records(3):
         shadow.add("bitcoin", record)
 
-    assert checks.main(["evaluate", "--challenger", CHALLENGER, "--hours", "3"]) == 0
+    args = ["evaluate", "--challenger", CHALLENGER, "--hours", "3", "--min-stat-hours", "3"]
+    assert checks.main(args) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["challenger"] == CHALLENGER
     assert result["status"] == "passed"
