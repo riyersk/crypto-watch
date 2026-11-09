@@ -25,7 +25,7 @@ from fastapi import Body, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app import __version__
+from app import commit, release
 from app.live import (
     Freshness,
     LiveFeaturesError,
@@ -117,7 +117,7 @@ def create_app(
     $MODEL_PATH is used. Without ``online_store``, one is created from
     $REDIS_URL if it's set.
     """
-    application = FastAPI(title="crypto-watch", version=__version__, lifespan=lifespan)
+    application = FastAPI(title="crypto-watch", version=release(), lifespan=lifespan)
     application.add_exception_handler(RequestValidationError, validation_error_response)
 
     model_uri = os.environ.get(MODEL_URI_ENV)
@@ -138,6 +138,7 @@ def create_app(
 
     metrics = HttpMetrics()
     application.state.metrics = metrics
+    metrics.app_info.labels(release(), commit()).set(1)
     instrument(application, metrics)
 
     def install(loaded: LoadedModel | None) -> None:
@@ -191,7 +192,8 @@ def create_app(
         live = freshness()
         return HealthResponse(
             status="ok",
-            app_version=__version__,
+            app_version=release(),
+            app_commit=commit(),
             model_version=application.state.model_version,
             model_registry_version=application.state.model_registry_version,
             model_loaded_at=application.state.model.loaded_at if application.state.model else None,
@@ -282,6 +284,9 @@ def create_app(
 
     @application.get("/metrics", include_in_schema=False)
     def prometheus_metrics() -> Response:
+        live = freshness()
+        age = live.age.total_seconds() if live.age is not None else None
+        metrics.set_features(live.status, age)
         return metrics.render()
 
     return application

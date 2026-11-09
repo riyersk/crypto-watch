@@ -1,5 +1,6 @@
 """Prometheus metrics for the API."""
 
+import math
 import time
 from collections.abc import Awaitable, Callable
 
@@ -59,6 +60,23 @@ class HttpMetrics:
             registry=self.registry,
         )
 
+        self.app_info = Gauge(
+            "app_info",
+            "The running code: release and commit (value always 1).",
+            ["version", "commit"],
+            registry=self.registry,
+        )
+        self.features_age = Gauge(
+            "features_age_seconds",
+            "Seconds since the newest hour in the online store closed (NaN when there's none).",
+            registry=self.registry,
+        )
+        self.features_available = Gauge(
+            "features_available",
+            "1 when the online store returned a window (fresh or stale), else 0.",
+            registry=self.registry,
+        )
+
         self.shadow_records = Counter(
             "shadow_records",
             "Shadow test checks by result: recorded, already_recorded, decided, "
@@ -89,6 +107,11 @@ class HttpMetrics:
         self.model_info.labels(*labels).set(1)
         self._model_labels[role] = labels
         self.model_loaded.labels(role).set(loaded_at.timestamp())
+
+    def set_features(self, status: str, age_seconds: float | None) -> None:
+        """Record the online store's state, read when Prometheus scrapes."""
+        self.features_available.set(1 if status in ("fresh", "stale") else 0)
+        self.features_age.set(math.nan if age_seconds is None else age_seconds)
 
     def render(self) -> Response:
         """Return all metrics in Prometheus text format."""

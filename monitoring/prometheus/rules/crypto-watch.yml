@@ -1,0 +1,84 @@
+# Alert rules for staging and production (docs/ops/monitoring.md). Every series
+# from the API has an `env` label (staging or production) from the targets file.
+groups:
+  - name: crypto-watch
+    rules:
+      - alert: TargetDown
+        expr: up{job="crypto-watch"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.env }}: Prometheus can't scrape /metrics"
+          description: The host, Nginx or every API container is down.
+
+      - alert: NoModelLoaded
+        expr: up{job="crypto-watch"} == 1 unless on (instance) model_info{role="serving"}
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.env }}: the API is up but serves no model"
+          description: The model failed to load at startup; /predict returns 503.
+
+      - alert: FeaturesStale
+        expr: features_age_seconds > 4500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: live features are {{ $value | humanizeDuration }} old"
+          description: >-
+            The newest stored hour closed more than 75 minutes ago, so live /predict
+            returns 503. Check the streamer on the ops instance.
+
+      - alert: FeaturesUnavailable
+        expr: features_available == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: no live features from Redis"
+          description: Redis is unreachable from this host, or holds no window.
+
+      - alert: HighErrorRate
+        expr: >-
+          sum by (env) (rate(http_requests_total{job="crypto-watch", status=~"5..", route!="/metrics"}[5m]))
+          / sum by (env) (rate(http_requests_total{job="crypto-watch", route!="/metrics"}[5m]))
+          > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: {{ $value | humanizePercentage }} of requests fail"
+          description: More than 5% of requests returned 5xx over the last 10 minutes.
+
+      - alert: HighLatencyP99
+        expr: >-
+          histogram_quantile(0.99,
+            sum by (env, le) (rate(http_request_duration_seconds_bucket{job="crypto-watch", route="/predict"}[5m])))
+          > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: /predict p99 is {{ $value | humanizeDuration }}"
+          description: The latency SLO is 200 ms at p99.
+
+      - alert: ShadowTestErrors
+        expr: increase(shadow_model_errors_total{role="challenger"}[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the candidate failed to score in the shadow test"
+          description: The shadow test will fail the candidate; see the staging logs.
+
+      - alert: ShadowTestStalled
+        expr: >-
+          shadow_last_bar_timestamp_seconds > 0
+          and time() - shadow_last_bar_timestamp_seconds > 3 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.env }}: the shadow test hasn't recorded an hour in 3 hours"
+          description: Usually stale features; the candidate's window waits until hours are recorded again.

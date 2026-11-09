@@ -21,6 +21,8 @@ def no_default_model(monkeypatch, tmp_path):
     monkeypatch.delenv("MODEL_URI", raising=False)
     monkeypatch.delenv("CHAMPION_URI", raising=False)
     monkeypatch.delenv("RELOAD_TOKEN", raising=False)
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.delenv("APP_COMMIT", raising=False)
     monkeypatch.setenv("MODEL_CACHE_DIR", str(tmp_path / "model-cache"))
 
 

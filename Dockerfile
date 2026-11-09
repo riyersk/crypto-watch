@@ -38,9 +38,15 @@ COPY feature_store/ feature_store/
 COPY features/ features/
 COPY model/ model/
 
+# Which code this is, for /health and /metrics (app_info). The pipelines pass
+# the release (or sha-<commit> for a branch build) and the commit.
+ARG APP_VERSION=""
+ARG APP_COMMIT=""
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    MODEL_PATH=/models/model.pt
+    MODEL_PATH=/models/model.pt \
+    APP_VERSION=$APP_VERSION \
+    APP_COMMIT=$APP_COMMIT
 
 USER app
 EXPOSE 8000

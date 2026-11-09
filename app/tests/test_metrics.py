@@ -1,7 +1,13 @@
+import math
+
+import fakeredis
+import pandas as pd
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.tests.test_live import BAR, NOW, window
+from feature_store.online import RedisOnlineStore
 
 
 def sample(application: FastAPI, name: str, labels: dict[str, str]) -> float | None:
@@ -56,3 +62,37 @@ def test_apps_have_independent_metrics():
     labels = {"method": "GET", "route": "/health", "status": "200"}
     assert sample(first, "http_requests_total", labels) == 1
     assert sample(second, "http_requests_total", labels) is None
+
+
+def test_app_info_reports_the_release_and_commit(monkeypatch):
+    monkeypatch.setenv("APP_VERSION", "v1.3.0")
+    monkeypatch.setenv("APP_COMMIT", "abc123")
+    application = create_app()
+
+    assert sample(application, "app_info", {"version": "v1.3.0", "commit": "abc123"}) == 1
+
+
+def test_feature_gauges_without_an_online_store():
+    application = create_app()
+
+    TestClient(application).get("/metrics")
+
+    assert sample(application, "features_available", {}) == 0
+    assert math.isnan(sample(application, "features_age_seconds", {}))
+
+
+def test_feature_gauges_are_read_at_scrape_time():
+    store = RedisOnlineStore(fakeredis.FakeRedis())
+    store.write(window())
+    now = {"t": NOW}
+    application = create_app(online_store=store, clock=lambda: now["t"])
+    client = TestClient(application)
+
+    client.get("/metrics")
+    assert sample(application, "features_available", {}) == 1
+    assert sample(application, "features_age_seconds", {}) == (NOW - BAR).total_seconds()
+
+    now["t"] = NOW + pd.Timedelta("2h")  # stale is still available, just old
+    client.get("/metrics")
+    assert sample(application, "features_available", {}) == 1
+    assert sample(application, "features_age_seconds", {}) == (now["t"] - BAR).total_seconds()

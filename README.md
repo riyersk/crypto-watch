@@ -86,6 +86,10 @@ MLFLOW_TRACKING_URI=http://localhost:5001 MLFLOW_TRACKING_USERNAME=pipeline \
 
 Two hosts run the API, one per environment ([docs/ops/hosts.md](docs/ops/hosts.md)). Ansible configures them (`gh workflow run configure-env.yml --field environment=staging`; see [docs/ops/ansible.md](docs/ops/ansible.md)), with secrets from GitHub Environments. Deploys are blue/green with an instant rollback (`gh workflow run deploy.yml --field environment=staging`; see [docs/ops/deploy.md](docs/ops/deploy.md)). Pushing a `release/vX.Y.Z` branch takes it through staging to production automatically ([docs/ops/releases.md](docs/ops/releases.md)).
 
+## Monitoring
+
+Prometheus on the ops instance scrapes both environments and evaluates the alert rules; Grafana shows one dashboard for both, through an SSH tunnel (`ssh -N -L 3000:127.0.0.1:3000 crypto-ops`, then <http://localhost:3000>). Config, rules and the dashboard are in `monitoring/`; setup and the alerts are in [docs/ops/monitoring.md](docs/ops/monitoring.md).
+
 ## Docker
 
 The image contains only the serving code and its locked dependencies (CPU-only PyTorch on Linux) and runs as a non-root user. The model isn't baked in: either mount it at `MODEL_PATH` (default `/models/model.pt`) or set `MODEL_URI` to load it from the MLflow registry (below). MLflow's client isn't in the image either; serving fetches the model with two REST calls.

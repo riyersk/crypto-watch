@@ -14,3 +14,5 @@ model_cache_dir: /var/lib/crypto-watch/models
 # The image runs as this uid/gid (see Dockerfile), so the mounted cache must be theirs.
 app_uid: 10001
 app_gid: 10001
+# The default VPC's range: the ops instance (Prometheus) and the CI runner are in it.
+vpc_cidr: 172.31.0.0/16

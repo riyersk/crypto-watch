@@ -1,0 +1,10 @@
+# Dashboards come from the repo; edits in the UI aren't saved (change the JSON instead).
+apiVersion: 1
+providers:
+  - name: crypto-watch
+    folder: crypto-watch
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /opt/crypto-watch/monitoring/grafana/dashboards
