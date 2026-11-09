@@ -71,8 +71,8 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
    cd /tmp
    curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v$PROM_VERSION/prometheus-$PROM_VERSION.linux-amd64.tar.gz"
    curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v$PROM_VERSION/sha256sums.txt"
-   grep " prometheus-$PROM_VERSION.linux-amd64.tar.gz$" sha256sums.txt | sha256sum -c -
-   tar xzf "prometheus-$PROM_VERSION.linux-amd64.tar.gz"
+   grep " prometheus-$PROM_VERSION.linux-amd64.tar.gz$" sha256sums.txt | sha256sum -c - &&
+     tar xzf "prometheus-$PROM_VERSION.linux-amd64.tar.gz"
    sudo install -m 755 "prometheus-$PROM_VERSION.linux-amd64/prometheus" "prometheus-$PROM_VERSION.linux-amd64/promtool" /usr/local/bin/
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin prometheus
    sudo install -d -o prometheus -g prometheus /var/lib/prometheus
@@ -80,7 +80,7 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
    prometheus --version
    ```
 
-   Expect `sha256sum` to print `OK` and the version to be 3.5.3.
+   Expect `sha256sum` to print `OK` (the tarball is only extracted if it does) and the version to be 3.5.3. If a download fails, the check finds nothing to compare: run that `curl` again on its own to see the error.
 
 4. **Write the targets** (on your Mac). The addresses come from the repository variables the pipelines use:
 
@@ -124,10 +124,14 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
 7. **Set the Grafana admin password** (on the ops instance). Generate one in your password manager; `read -s` takes it without showing it or saving it in your history.
 
    ```bash
+   cd /
    read -s GF_PW
    sudo -u grafana grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini admin reset-admin-password "$GF_PW"
    unset GF_PW
+   cd ~
    ```
+
+   It runs from `/` because Grafana reads the current folder at start, and the `grafana` user can't read your home folder. Expect "Admin password changed successfully".
 
 8. **Turn on the `/metrics` restriction on the hosts** (on your Mac). Nginx then serves `/metrics` only to the VPC:
 
