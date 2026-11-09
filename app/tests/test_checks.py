@@ -38,6 +38,10 @@ def test_ks_statistic_matches_scipy(seed):
     assert checks.ks_statistic(a, b) == pytest.approx(ks_2samp(a, b).statistic)
 
 
+def test_peak_memory_is_in_megabytes():
+    assert 10 < checks.peak_memory_mb() < 100_000
+
+
 def test_ks_statistic_of_identical_samples_is_zero():
     a = np.array([0.1, 0.2, 0.2, 0.9])
     assert checks.ks_statistic(a, a) == 0
@@ -215,7 +219,10 @@ def test_cli_health_prints_json_and_exits_on_the_result(
             return loaded
 
     monkeypatch.setattr(checks, "ModelSource", Source)
+    # The memory limit is checked in test_latency_and_memory_limits; here the test
+    # process's own memory (pytest, torch) shouldn't decide the result.
     args = ["health", "--model-uri", "models:/crypto-watch-regime@staging", "--runs", "3"]
+    args += ["--max-memory-mb", "100000"]
 
     assert checks.main([*args, "--expect-version", "7"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "passed"

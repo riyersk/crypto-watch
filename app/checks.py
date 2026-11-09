@@ -50,8 +50,9 @@ def outcome(checks: list[Check]) -> str:
 
 
 def peak_memory_mb() -> float:
-    """Peak resident memory of this process (ru_maxrss is in KB on Linux)."""
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    """Peak resident memory of this process (ru_maxrss is KB on Linux, bytes on macOS)."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / (1024 * 1024 if sys.platform == "darwin" else 1024)
 
 
 def ks_statistic(a: np.ndarray, b: np.ndarray) -> float:
