@@ -91,6 +91,9 @@ class PredictionLog:
                 {"record": record.to_json()},
                 id=stream_id(record.bar_time),
                 minid=stream_id(record.bar_time - self.retention),
+                # Exact: approximate trimming (redis-py's default) only drops whole
+                # internal nodes, so a stream this small would never be trimmed.
+                approximate=False,
             )
         except redis.ResponseError as err:
             if "equal or smaller" in str(err):
