@@ -274,6 +274,7 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
 
     ```bash
     cd /opt/crypto-watch
+    sudo install -o ubuntu -g ubuntu -m 644 /dev/null /var/lib/crypto-watch/drift-state.json
     sudo cp ops/systemd/crypto-watch-drift.service ops/systemd/crypto-watch-drift.timer /etc/systemd/system/
     sudo systemctl daemon-reload
     sudo systemctl enable --now crypto-watch-drift.timer
@@ -281,7 +282,7 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
     journalctl -u crypto-watch-drift.service -n 3 --no-pager
     ```
 
-    The log's JSON line names the reference model (`crypto-watch-regime/3`, or whichever is in production), each feature's statistic and threshold, and `"drifting": []` unless something already drifts.
+    The state file (consecutive hours over each threshold) is created for `ubuntu`, which the job runs as; `/var/lib/crypto-watch` itself belongs to root. The log's JSON line names the reference model (`crypto-watch-regime/3`, or whichever is in production), each feature's statistic and threshold, and `"drifting": []` unless something already drifts.
 
 14. **Reload Prometheus** for the drift rules: `sudo systemctl reload crypto-watch-prometheus`.
 
