@@ -100,6 +100,10 @@ class RegistryClient:
         )
         return response.json()["model_version"]
 
+    def run(self, run_id: str) -> dict[str, Any]:
+        """A run's info and data (params, tags, metrics), e.g. a version's training lineage."""
+        return self._get("/api/2.0/mlflow/runs/get", run_id=run_id).json()["run"]
+
     def download(self, source: str, filename: str, destination: Path) -> None:
         """Download ``filename`` from a version's artifact folder, through the server."""
         if not source.startswith(ARTIFACT_SCHEME):
