@@ -1,0 +1,10 @@
+[Unit]
+Description=Start cd-model hourly (shadow evaluation and promotion)
+
+[Timer]
+# Hour H's window is in Redis a few minutes after H.
+OnCalendar=*:41:00
+Unit=crypto-watch-dispatch@cd-model.service
+
+[Install]
+WantedBy=timers.target

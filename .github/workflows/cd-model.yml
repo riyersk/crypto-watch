@@ -20,10 +20,8 @@ on:
   workflow_run:
     workflows: [ct-model]
     types: [completed]
-  schedule:
-    # Hourly; hour H's window is in Redis a few minutes after H. (A change to this
-    # file on develop makes GitHub read the schedule again, if it ever stops firing.)
-    - cron: "41 * * * *"
+  # Hourly at :41 by a timer on the CI runner (ops/scheduler/): GitHub runs this
+  # repository's schedules hours late. Hour H's window is in Redis a few minutes after H.
   workflow_dispatch:
     inputs:
       action:
@@ -164,9 +162,7 @@ jobs:
 
   plan:
     name: what to do this hour
-    if: >-
-      github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch' && inputs.action == 'hourly')
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'hourly'
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     timeout-minutes: 10
     outputs:
