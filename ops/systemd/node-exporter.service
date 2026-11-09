@@ -1,0 +1,19 @@
+[Unit]
+Description=Prometheus node_exporter: ops instance metrics and the textfile collector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=node_exporter
+Group=node_exporter
+# Localhost only: Prometheus runs on this instance. The textfile directory holds
+# metrics other jobs write (e.g. crypto-watch-accuracy, docs/ops/monitoring.md).
+ExecStart=/usr/local/bin/node_exporter \
+    --web.listen-address=127.0.0.1:9100 \
+    --collector.textfile.directory=/var/lib/node_exporter/textfile
+Restart=on-failure
+RestartSec=5
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

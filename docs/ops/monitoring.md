@@ -7,8 +7,10 @@ Prometheus on the ops instance scrapes `/metrics` on staging and production ever
 | Prometheus 3.5.3 (long-term support) | `crypto-watch-prometheus.service`, port 9090, data in `/var/lib/prometheus`, 15 days | `monitoring/prometheus/prometheus.yml`, `rules/*.yml`, `ops/systemd/crypto-watch-prometheus.service` |
 | Scrape targets | `/etc/prometheus/crypto-watch-targets.yml` (the hosts' private IPs; not in the repo) | |
 | Grafana (from Grafana's apt repository, held at the installed version) | `grafana-server.service`, `127.0.0.1:3000` | data source and dashboard: `monitoring/grafana/`; settings: `ops/systemd/grafana-server.service.d/crypto-watch.conf` |
+| node_exporter 1.9.1 | `node-exporter.service`, `127.0.0.1:9100`: the ops instance's CPU, memory and disk, plus metrics files in `/var/lib/node_exporter/textfile` | `ops/systemd/node-exporter.service` |
+| Delayed accuracy | `crypto-watch-accuracy.timer`, hourly at :10 | `model/accuracy.py`, `ops/systemd/crypto-watch-accuracy.*` |
 
-Memory is capped (Prometheus 512 MB, Grafana 384 MB) so the 4 GB instance keeps room for the streamer, Redis and MLflow.
+Memory is capped (Prometheus 512 MB, Grafana 384 MB, node_exporter 64 MB) so the 4 GB instance keeps room for the streamer, Redis and MLflow.
 
 ## What the API exposes
 
@@ -22,8 +24,29 @@ Memory is capped (Prometheus 512 MB, Grafana 384 MB) so the 4 GB instance keeps 
 | `model_reloads_total{result}` | `/reload` calls: `reloaded`, `unchanged`, `rejected` |
 | `features_age_seconds`, `features_available` | Age of the newest hour in Redis, read at each scrape; 1/0 for whether Redis returned a window |
 | `shadow_records_total{result}`, `shadow_model_errors_total{role}`, `shadow_last_bar_timestamp_seconds` | The shadow test, staging only |
+| `prediction_log_records_total{result}` | The prediction log, production only (below) |
 
 Prometheus adds `env` (`staging` or `production`) from the targets file.
+
+## Delayed accuracy
+
+A prediction for hour H says what the price does from H to H+6, so it can be judged 6 hours later. Production logs the served model's prediction for each completed hour (`app/predictions.py`, switched on by `RECORD_PREDICTIONS=true`, which Ansible sets on production only) in a Redis stream, one entry per hour, keeping 14 days. Like the shadow records, the log isn't archived: any prediction can be recreated offline from MLflow and the raw archive.
+
+Each hour, `model.accuracy` on the ops instance labels every logged hour whose outcome is known, with the training label code, and computes over the last 7 days of resolved hours:
+
+- the model's **macro-F1** (accuracy alone is misleading: always predicting "flat" is right about 80% of the time)
+- the **persistence** baseline's macro-F1 on the same hours (the regime of the last 6 hours repeats), the baseline the evaluation gate also uses
+
+It writes them to a file node_exporter serves, so they reach Prometheus with the ops instance's own metrics (job `ops`):
+
+| Metric | Meaning |
+|---|---|
+| `crypto_watch_macro_f1{predictor}` | `model` and `persistence`, last 7 days of resolved hours |
+| `crypto_watch_resolved_hours` | Resolved hours in the window (168 when there's a full week) |
+| `crypto_watch_logged_predictions`, `crypto_watch_failed_predictions` | Entries in the log; hours where the model failed to score |
+| `crypto_watch_newest_resolved_timestamp_seconds`, `crypto_watch_accuracy_last_run_timestamp_seconds` | Newest resolved hour; when the job last ran |
+
+The numbers start meaning something once there are a few days of resolved hours: the alert below waits for 72.
 
 ## Alerts
 
@@ -39,6 +62,10 @@ Prometheus adds `env` (`staging` or `production`) from the targets file.
 | `HighLatencyP99` | `/predict` p99 over 200 ms (the SLO), for 10 minutes |
 | `ShadowTestErrors` | The candidate failed to score in the last hour |
 | `ShadowTestStalled` | The shadow test hasn't recorded an hour in 3 hours |
+| `ModelBelowBaseline` | The model's 7-day macro-F1 is below persistence's, with at least 72 resolved hours, for 24 hours |
+| `AccuracyJobStale` | The delayed-accuracy job hasn't run in 3 hours |
+| `PredictionLogStalled` | No production prediction has resolved in 12 hours |
+| `OpsMemoryLow`, `OpsDiskLow` | The ops instance has under 10% memory or 15% disk free, for 10 minutes |
 
 CI checks the config and rules with `promtool` (same version as here) on every PR.
 
@@ -140,7 +167,51 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
    gh workflow run configure-env.yml --field environment=production
    ```
 
-   Then from your Mac, `curl -s -o /dev/null -w '%{http_code}\n' http://<staging public IP>/metrics` prints `403`, while step 5's target check on the ops instance still shows both `up`.
+   Then from your Mac, `curl -s -o /dev/null -w '%{http_code}\n' http://<staging public IP>/metrics` prints `403`, while step 5's target check on the ops instance still shows both `up`. The production run also sets `RECORD_PREDICTIONS=true`; production starts logging once it runs a release with #88.
+
+9. **Install node_exporter** (on the ops instance), checksum first as for Prometheus:
+
+   ```bash
+   NE_VERSION=1.9.1
+   cd /tmp
+   curl -fSLO "https://github.com/prometheus/node_exporter/releases/download/v$NE_VERSION/node_exporter-$NE_VERSION.linux-amd64.tar.gz"
+   curl -fSL -o node_exporter-sha256sums.txt "https://github.com/prometheus/node_exporter/releases/download/v$NE_VERSION/sha256sums.txt"
+   grep " node_exporter-$NE_VERSION.linux-amd64.tar.gz$" node_exporter-sha256sums.txt | sha256sum -c - &&
+     tar xzf "node_exporter-$NE_VERSION.linux-amd64.tar.gz"
+   sudo install -m 755 "node_exporter-$NE_VERSION.linux-amd64/node_exporter" /usr/local/bin/
+   sudo useradd --system --no-create-home --shell /usr/sbin/nologin node_exporter
+   sudo install -d -o ubuntu -g node_exporter -m 750 /var/lib/node_exporter/textfile
+   sudo chmod 755 /var/lib/node_exporter
+   sudo cp /opt/crypto-watch/ops/systemd/node-exporter.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now node-exporter
+   curl -s localhost:9100/metrics | grep -c '^node_'
+   ```
+
+   Expect `OK`, then a count in the hundreds. The textfile folder is writable by `ubuntu` (the accuracy job) and readable by node_exporter.
+
+10. **Start the delayed-accuracy job** (on the ops instance):
+
+    ```bash
+    cd /opt/crypto-watch
+    sudo cp ops/systemd/crypto-watch-accuracy.service ops/systemd/crypto-watch-accuracy.timer /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now crypto-watch-accuracy.timer
+    sudo systemctl start crypto-watch-accuracy.service
+    journalctl -u crypto-watch-accuracy.service -n 3 --no-pager
+    cat /var/lib/node_exporter/textfile/crypto_watch_accuracy.prom
+    ```
+
+    Until production logs predictions, the log line shows `"logged": 0` and the file has no `crypto_watch_macro_f1` yet.
+
+11. **Reload Prometheus** for the new scrape job and rules (on the ops instance):
+
+    ```bash
+    promtool check config /opt/crypto-watch/monitoring/prometheus/prometheus.yml
+    sudo systemctl reload crypto-watch-prometheus
+    ```
+
+    Step 5's target check now lists `ops up` too.
 
 ## Using it
 
