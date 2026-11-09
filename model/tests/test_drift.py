@@ -170,6 +170,14 @@ def test_state_resets_when_production_changes(tmp_path):
     assert drift.read_state(tmp_path / "missing.json", "crypto-watch-regime/3") == {}
 
 
+@pytest.mark.parametrize("content", ["", "not json", "[]", '{"model": "crypto-watch-regime/3"}'])
+def test_an_empty_or_damaged_state_file_starts_the_counts_again(tmp_path, content):
+    path = tmp_path / "state.json"
+    path.write_text(content)
+
+    assert drift.read_state(path, "crypto-watch-regime/3") == {}
+
+
 def test_metrics_file_for_node_exporter(reference, tmp_path):
     result, _ = drift.measure(reference, live({"macd": 2.0}), THRESHOLDS, {}, REF)
     path = tmp_path / "drift.prom"
