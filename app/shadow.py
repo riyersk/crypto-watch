@@ -34,9 +34,6 @@ from app.models import LoadedModel
 logger = logging.getLogger(__name__)
 
 KEY_PREFIX = "crypto-watch:shadow"
-# Set by the chaos suite while it disturbs staging (chaos/run.py); hours
-# recorded meanwhile are marked and left out of the evaluation.
-CHAOS_KEY = "crypto-watch:chaos:active"
 INTERVAL_ENV = "SHADOW_INTERVAL_SECONDS"
 # Windows arrive once an hour; checking every minute records each within a minute.
 DEFAULT_INTERVAL_SECONDS = 60.0
@@ -61,7 +58,6 @@ class ShadowRecord:
     recorded_at: pd.Timestamp
     challenger: ModelScore
     champion: ModelScore
-    disturbed: bool = False  # recorded while the chaos suite was running on staging
 
     def to_json(self) -> str:
         return json.dumps(
@@ -70,7 +66,6 @@ class ShadowRecord:
                 "recorded_at": self.recorded_at.isoformat(),
                 "challenger": asdict(self.challenger),
                 "champion": asdict(self.champion),
-                "disturbed": self.disturbed,
             }
         )
 
@@ -82,7 +77,6 @@ class ShadowRecord:
             recorded_at=pd.Timestamp(data["recorded_at"]).tz_convert("UTC"),
             challenger=ModelScore(**data["challenger"]),
             champion=ModelScore(**data["champion"]),
-            disturbed=bool(data.get("disturbed", False)),
         )
 
 
@@ -166,13 +160,6 @@ class ShadowStore:
         entries = self.client.xrange(self.series_key(coin, challenger))
         return [ShadowRecord.from_json(fields[b"record"]) for _, fields in entries]
 
-    def chaos_active(self) -> bool:
-        return bool(self.client.exists(CHAOS_KEY))
-
-    def announce_chaos(self, seconds: int, note: str = "chaos suite") -> None:
-        """Mark the next ``seconds`` as disturbed (the key expires by itself)."""
-        self.client.set(CHAOS_KEY, note, ex=max(1, int(seconds)))
-
     def decide(self, coin: str, challenger: str) -> None:
         """Delete a challenger's records after the promotion decision, and keep them deleted."""
         pipe = self.client.pipeline(transaction=True)
@@ -251,17 +238,15 @@ class ShadowRecorder:
             recorded_at=self.clock(),
             challenger=score(challenger, live),
             champion=score(champion, live),
-            disturbed=self.store.chaos_active(),
         )
         result = self.store.add(self.coin, record)
         if result == "recorded":
             self._count(record)
             logger.info(
-                "Shadow test: recorded %s for %s vs %s%s",
+                "Shadow test: recorded %s for %s vs %s",
                 record.bar_time.isoformat(),
                 version,
                 record.champion.registry_version,
-                " (disturbed: chaos on staging)" if record.disturbed else "",
             )
         return result
 

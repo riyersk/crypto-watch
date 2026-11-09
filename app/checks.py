@@ -161,15 +161,11 @@ def evaluate(
     class-share and KS checks mean nothing on fewer (with 4 pairs a KS
     statistic can only be 0, 0.25, 0.5, 0.75 or 1, and one regime for every
     hour is ordinary). Until then the result is ``waiting``: nothing is
-    decided, and the shadow test keeps recording.
-
-    Hours recorded while the chaos suite ran on staging are left out
-    entirely: they say something about the chaos, not the model.
+    decided, and the shadow test keeps recording. A few disturbed hours (a
+    chaos run on staging, say) can't decide it either.
     """
     needed = max(hours, min_stat_hours)
-    disturbed = sum(1 for r in records if r.disturbed)
-    records = [r for r in records if not r.disturbed]
-    result: dict = {"records": len(records), "hours": needed, "disturbed": disturbed}
+    result: dict = {"records": len(records), "hours": needed}
     if len(records) < needed:
         return {**result, "status": "waiting", "checks": []}
     result["first_hour"] = records[0].bar_time.isoformat()
@@ -287,11 +283,6 @@ def main(argv: list[str] | None = None) -> int:
     decide_cmd = commands.add_parser("decide", help="delete a decided challenger's records")
     decide_cmd.add_argument("--challenger", required=True)
 
-    chaos_cmd = commands.add_parser(
-        "chaos", help="mark the next --seconds as disturbed for the shadow test"
-    )
-    chaos_cmd.add_argument("--seconds", type=int, required=True)
-
     args = parser.parse_args(argv)
     coin = coin_from_env()
 
@@ -332,11 +323,6 @@ def main(argv: list[str] | None = None) -> int:
             args.share_margin,
         )
         print(json.dumps({"challenger": args.challenger, **result}))
-        return 0
-
-    if args.command == "chaos":
-        store.announce_chaos(args.seconds)
-        print(json.dumps({"chaos_until_seconds": args.seconds}))
         return 0
 
     store.decide(coin, args.challenger)

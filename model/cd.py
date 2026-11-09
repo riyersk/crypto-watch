@@ -152,22 +152,15 @@ def record_check(client: MlflowClient, version: str, result: dict) -> str:
 def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
     """Tag the shadow test's result once decided; returns the summary."""
     status = result["status"]
-    left_out = (
-        f" {result['disturbed']} more left out (recorded during chaos on staging)."
-        if result.get("disturbed")
-        else ""
-    )
     if status == "waiting":
         return (
             f"## Shadow test: version {version} waiting\n\n"
-            f"{result.get('records', 0)} of {result.get('hours', '?')} hours recorded so far."
-            f"{left_out}\n"
+            f"{result.get('records', 0)} of {result.get('hours', '?')} hours recorded so far.\n"
         )
     tags = {
         "shadow_test": status,
         "shadow_test_at": now(),
         "shadow_hours": str(result.get("records", 0)),
-        "shadow_disturbed_hours": str(result.get("disturbed", 0)),
         "shadow_vs_production_version": str(result.get("champion") or ""),
     }
     for key in ("median_ms", "slowest_ms", "max_share", "max_ks"):
@@ -179,7 +172,7 @@ def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
     period = f"{result.get('first_hour')} to {result.get('last_hour')}"
     lines.append(
         f"{result.get('records', 0)} hours, {period}, "
-        f"against {result.get('champion') or 'no production model'}.{left_out}"
+        f"against {result.get('champion') or 'no production model'}."
     )
     lines.append(
         "Promoting to production next."

@@ -109,14 +109,6 @@ def test_a_waiting_shadow_test_records_nothing(candidate):
     assert "5 of 72 hours" in summary
 
 
-def test_the_summary_says_how_many_hours_chaos_disturbed(candidate):
-    waiting = {"status": "waiting", "records": 20, "hours": 24, "disturbed": 3}
-
-    summary = cd.record_shadow(candidate, "2", waiting)
-
-    assert "20 of 24 hours recorded so far. 3 more left out (recorded during chaos" in summary
-
-
 def test_a_decided_shadow_test_is_tagged(candidate):
     result = {
         "status": "passed",

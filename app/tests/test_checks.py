@@ -298,32 +298,3 @@ def test_cli_health_reports_a_model_that_wont_load(redis_store, monkeypatch, cap
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "failed"
     assert result["checks"][0]["name"] == "loads"
-
-
-def disturbed(record: ShadowRecord) -> ShadowRecord:
-    return ShadowRecord(
-        record.bar_time, record.recorded_at, record.challenger, record.champion, disturbed=True
-    )
-
-
-def test_hours_disturbed_by_chaos_are_left_out_entirely():
-    # Three hours recorded while staging's CPUs were saturated, all slow.
-    hours = records(27)
-    for i in (3, 4, 5):
-        slow = ModelScore(CHALLENGER, "sha256:c", hours[i].challenger.probabilities, 900.0)
-        hours[i] = disturbed(
-            ShadowRecord(hours[i].bar_time, hours[i].recorded_at, slow, hours[i].champion)
-        )
-
-    not_yet = checks.evaluate(hours[:26], hours=24)
-    decided = checks.evaluate(hours, hours=24)
-
-    assert (not_yet["status"], not_yet["records"], not_yet["disturbed"]) == ("waiting", 23, 3)
-    assert (decided["status"], decided["records"], decided["disturbed"]) == ("passed", 24, 3)
-    assert decided["slowest_ms"] < 900
-
-
-def test_cli_announces_chaos(redis_store, capsys):
-    assert checks.main(["chaos", "--seconds", "120"]) == 0
-
-    assert 0 < redis_store.client.ttl("crypto-watch:chaos:active") <= 120
