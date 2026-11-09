@@ -1,3 +1,4 @@
+import json
 import time
 
 import fakeredis
@@ -253,3 +254,28 @@ def test_no_shadow_test_without_a_champion(model_artifact, server):
 
     assert application.state.shadow is None
     assert application.state.shadow_loop is None
+
+
+def test_hours_recorded_during_chaos_are_marked(staging):
+    staging.store.announce_chaos(600)
+
+    assert staging.recorder.tick() == "recorded"
+    [record] = staging.records()
+    assert record.disturbed
+
+
+def test_a_record_from_before_disturbed_existed_reads_as_undisturbed(staging):
+    staging.recorder.tick()
+    [record] = staging.records()
+    old = json.loads(record.to_json())
+    del old["disturbed"]
+
+    assert ShadowRecord.from_json(json.dumps(old)).disturbed is False
+
+
+def test_the_chaos_announcement_expires(staging, server):
+    staging.store.announce_chaos(60)
+
+    ttl = fakeredis.FakeRedis(server=server).ttl("crypto-watch:chaos:active")
+    assert 0 < ttl <= 60
+    assert staging.store.chaos_active()

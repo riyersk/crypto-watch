@@ -43,6 +43,11 @@ REBOOT_S = 300.0
 BREAKING_POINT_RATES = (5, 10, 20, 40, 80, 160)
 SWAP_S = 30.0  # a /reload completes within 30 s
 REDIS_TIMEOUT_S = 5.0  # the API's Redis timeout; a partition must fail within it (plus margin)
+# The shadow test on staging leaves out hours recorded while chaos runs: the
+# announcement covers the run (expiring by itself if the run dies) and a grace
+# period after it for recovery effects.
+ANNOUNCE_S = 3 * 3600
+GRACE_S = 300
 BROKEN_IMAGE = "busybox:1.36.1"  # starts, but isn't the API: the deploy's checks must refuse it
 
 
@@ -760,6 +765,14 @@ def main(argv: list[str] | None = None) -> int:
     staging = Staging(args.host)
     out = args.out / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     results = []
+    try:
+        staging.run("chaos", str(ANNOUNCE_S))
+    except Exception as err:
+        # Disturbing staging unannounced would let chaos decide a shadow test.
+        print(f"Couldn't announce the chaos run to the shadow test: {err}", file=sys.stderr)
+        results = [Result(name, error=f"not run: couldn't announce chaos ({err})")
+                   for name in args.scenarios]  # fmt: skip
+        args.scenarios = []
     for name in args.scenarios:
         print(f"== {name}", file=sys.stderr)
         try:
@@ -774,6 +787,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Restoring staging failed: {err}", file=sys.stderr)
         results.append(result)
         print(f"   {'pass' if result.passed else 'FAIL'}", file=sys.stderr)
+
+    if args.scenarios:  # announced: keep it for a grace period, then it expires
+        try:
+            staging.run("chaos", str(GRACE_S))
+        except Exception as err:
+            print(f"Couldn't shorten the chaos announcement: {err}", file=sys.stderr)
 
     out.mkdir(parents=True, exist_ok=True)
     payload = [

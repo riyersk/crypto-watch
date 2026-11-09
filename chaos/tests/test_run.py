@@ -133,7 +133,8 @@ def test_main_restores_staging_after_every_scenario_even_a_failing_one(
     code = run.main(["--host", "10.0.0.1", "--out", str(tmp_path), "kill-live", "cpu"])
 
     assert code == 1
-    assert staging.commands == ["restore", "restore"]
+    # Announced before, restored after each, and the announcement shortened at the end.
+    assert staging.commands == ["chaos", "restore", "restore", "chaos"]
     [results] = list(tmp_path.glob("*/results.json"))
     saved = json.loads(results.read_text())
     assert [(r["scenario"], r["passed"]) for r in saved] == [("kill-live", True), ("cpu", False)]
@@ -233,3 +234,24 @@ def test_main_accepts_a_group(tmp_path, monkeypatch):
 
     assert run.main(["--host", "10.0.0.1", "--out", str(tmp_path), "release"]) == 0
     assert ran == run.GROUPS["release"]
+
+
+def test_nothing_runs_if_the_shadow_test_cant_be_told(tmp_path, monkeypatch):
+    class Unreachable(FakeStaging):
+        def run(self, command, *args, check=True):
+            self.commands.append(command)
+            if command == "chaos":
+                raise RuntimeError("the live container isn't running")
+            return super().run(command, *args, check=check)
+
+    staging = Unreachable("10.0.0.1")
+    monkeypatch.setattr(run, "Staging", lambda host: staging)
+    ran = []
+    monkeypatch.setitem(run.SCENARIOS, "cpu", lambda *a: ran.append("cpu"))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    assert run.main(["--host", "10.0.0.1", "--out", str(tmp_path), "cpu"]) == 1
+    assert ran == []
+    assert staging.commands == ["chaos"]
+    [results] = list(tmp_path.glob("*/results.json"))
+    assert "couldn't announce chaos" in json.loads(results.read_text())[0]["error"]

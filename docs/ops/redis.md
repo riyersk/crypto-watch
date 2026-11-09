@@ -85,6 +85,7 @@ Staging records the shadow test here (`app/shadow.py`). Once an hour, the candid
 | `crypto-watch:shadow:bitcoin:crypto-watch-regime/<version>` | stream | One entry per hour for that challenger version; the entry ID is the hour |
 | `crypto-watch:shadow:bitcoin:series` | hash | Each challenger version with records → its first hour |
 | `crypto-watch:shadow:bitcoin:decided` | set | Versions already promoted or blocked; never recorded again |
+| `crypto-watch:chaos:active` | string, expiring | Set by the chaos suite while it disturbs staging; hours recorded meanwhile are marked `disturbed` and left out of the evaluation |
 
 - **Each hour once.** Redis only accepts an entry ID newer than the stream's last one, so the blue and green slots (and restarts) can't record an hour twice.
 - **A new candidate starts a new stream** by itself, since the key has its version.

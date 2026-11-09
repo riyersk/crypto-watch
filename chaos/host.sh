@@ -22,6 +22,8 @@
 #                        degrade staging's traffic to the ops instance (tc netem)
 #   fill-disk            fill the root file system for everyone but root (who keeps
 #                        ext4's reserved 5%, so the system itself keeps running)
+#   chaos <seconds>      tell the shadow test that staging is disturbed for <seconds>
+#                        (a Redis key written through the live container; it expires)
 #   restore              undo everything: stress, firewall rules, netem, the fill file,
 #                        and start any stopped slot container
 set -euo pipefail
@@ -189,6 +191,10 @@ while True:
     echo "Filling / with $(( fill_kb / 1024 )) MB" >&2
     sudo fallocate -l "${fill_kb}K" "$FILL_FILE"
     df -h / >&2
+    ;;
+  chaos)
+    seconds=${1:?chaos <seconds>}
+    sudo docker exec "$(container "$(live_slot)")" python -m app.checks chaos --seconds "$seconds"
     ;;
   restore)
     sudo systemctl stop chaos-stress.service 2>/dev/null || true
