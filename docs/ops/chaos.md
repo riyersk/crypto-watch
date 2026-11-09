@@ -56,6 +56,8 @@ A failure fails the run; for the release gate that's `main`'s required `chaos-su
 - **The full disk leaves root its reserve.** It fills what non-root users can write (the app runs as uid 10001), so the system's own services keep running; the fill file is removed as soon as the scenario ends.
 - **The bad model checks two of the three model gates.** The shadow test judges a candidate already on staging; a model the first two gates stop never gets there.
 
+**Don't run chaos during a shadow window if you can avoid it.** The shadow test scores the candidate once an hour on staging; an hour scored while `stress-ng` saturates the CPUs or a container restarts records a slow or missing sample. That's how version 7's first short window failed on latency. The shadow latency check now uses the median, so one disturbed hour doesn't decide it, but a company would keep the two apart or mark the disturbed hours.
+
 **Not tested, and why.** A corrupted feature window in Redis: staging and production read the same Redis key, so it can't be injected without affecting production (unit tests cover malformed windows). DNS failure: everything connects by private IP. Failures of the shared ops instance and of a GPU mid-training are exercises run by hand, not part of this suite.
 
 ## Running it

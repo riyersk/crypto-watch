@@ -103,7 +103,7 @@ def test_a_decided_shadow_test_is_tagged(candidate):
         "status": "passed",
         "records": 72,
         "champion": "crypto-watch-regime/1",
-        "p99_ms": 3.2,
+        "median_ms": 3.2,
         "max_share": 0.5,
         "max_ks": 0.1,
         "checks": [],

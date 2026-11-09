@@ -184,9 +184,22 @@ def evaluate(
     if not scored:
         return {**result, "status": "failed", "checks": [asdict(c) for c in checks]}
 
-    p99 = float(np.percentile([r.challenger.latency_ms for r in scored], 99))
-    checks.append(Check("latency", p99 <= max_p99_ms, f"p99 {p99:.1f} ms (limit {max_p99_ms:g})"))
-    result["p99_ms"] = round(p99, 3)
+    # One scoring per hour can't estimate a p99 (with 4 hours it's just the
+    # slowest call, which one busy moment on the host decides). What it can
+    # catch is a model that's slow all the time: the median. The p99 of real
+    # requests is checked by the chaos suite's load and the HighLatencyP99 alert.
+    latencies = [r.challenger.latency_ms for r in scored]
+    median, slowest = float(np.median(latencies)), float(np.max(latencies))
+    checks.append(
+        Check(
+            "latency",
+            median <= max_p99_ms,
+            f"median {median:.1f} ms, slowest {slowest:.1f} ms "
+            f"over {len(latencies)} hours (limit {max_p99_ms:g} ms on the median)",
+        )
+    )
+    result["median_ms"] = round(median, 3)
+    result["slowest_ms"] = round(slowest, 3)
 
     if len(scored) < min_stat_hours:
         skipped = f"skipped: {len(scored)} hours is too few (needs {min_stat_hours})"

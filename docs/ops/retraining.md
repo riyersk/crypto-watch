@@ -60,11 +60,11 @@ ct-model moves staging ──► reload staging ──► health check on produc
 2. **Model health check**, in a fresh container of **production's** image, the code that would serve the candidate after promotion. It must: load from the registry and pass the load-time sanity check, be the expected version, take the online store's feature columns and window length (`schema`), give valid probabilities on the live window (`outputs`), score a window the same alone, in a batch and twice (`parity`; parity of the features themselves, online vs offline, is the feature store's tests), and stay within p99 latency (200 ms, the SLO) and memory (600 MB of the container's 768 MB). Result: tag `staging_check` (`passed` or `failed`, plus `staging_check_failed` naming the checks).
 3. **Shadow test**: staging records both models' predictions every hour ([redis.md](redis.md#shadow-test-records)); `/metrics` on staging shows `shadow_records_total` (by result), `shadow_model_errors_total` (by model) and `shadow_last_bar_timestamp_seconds`. An hourly run reads the candidate's tags from MLflow and does nothing until the window (72 hours after the staging check) has passed. Then it evaluates the records on staging. Pass needs all of:
    - no hour where the candidate failed to score
-   - p99 latency within 200 ms
+   - median scoring latency within 200 ms (one scoring an hour can't estimate a p99: with a few hours it's just the slowest call; the p99 of real requests is the chaos suite's and the `HighLatencyP99` alert's job)
    - no regime predicted for more than 90% of hours
    - for each regime, KS statistic against the champion's predictions below 0.5 (looser than the offline 0.3: 72 pairs is a small sample); skipped when there's no production model yet
 
-   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_p99_ms`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
+   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
 4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
 
 On any failure the run fails and production is unchanged. Each step's results are in its job summary.
@@ -81,7 +81,7 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | Variable | Default |
 |---|---|
 | `SHADOW_HOURS` | 72 |
-| `SHADOW_P99_MS`, `HEALTH_P99_MS` | 200 |
+| `SHADOW_P99_MS` (the shadow test's limit on the median; the name is kept so existing settings still apply), `HEALTH_P99_MS` | 200 |
 | `SHADOW_MAX_SHARE` | 0.9 |
 | `SHADOW_MAX_KS` | 0.5 |
 | `SHADOW_MIN_STAT_HOURS` | 24 |

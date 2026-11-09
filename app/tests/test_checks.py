@@ -174,6 +174,24 @@ def test_without_a_champion_the_ks_check_is_skipped():
     assert "skipped" in {c["name"]: c for c in result["checks"]}["ks"]["detail"]
 
 
+def test_one_slow_hour_doesnt_fail_latency_but_a_slow_model_does():
+    # The real case: 4 hours, one scored while staging's CPUs were saturated.
+    one_slow = records(4)
+    one_slow[2] = ShadowRecord(
+        one_slow[2].bar_time,
+        one_slow[2].recorded_at,
+        ModelScore(CHALLENGER, "sha256:c", one_slow[2].challenger.probabilities, 238.4),
+        one_slow[2].champion,
+    )
+
+    passed = {c["name"]: c for c in checks.evaluate(one_slow, hours=4)["checks"]}
+    failed = {c["name"]: c for c in checks.evaluate(records(4, latency=250.0), hours=4)["checks"]}
+
+    assert passed["latency"]["passed"]
+    assert "slowest 238.4 ms" in passed["latency"]["detail"]
+    assert not failed["latency"]["passed"]
+
+
 def test_a_short_window_judges_only_errors_and_latency():
     # The real case: 4 hours, the candidate said "flat" every time, and its
     # probabilities sat just above the champion's, so KS was 1.0 on every regime.
