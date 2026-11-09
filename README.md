@@ -124,6 +124,8 @@ uv run python -m model.regression build
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /` | The prediction page: the current regime, how likely, and the last 48 hours of forecasts next to what happened |
+| `GET /predictions?hours=48` | Production's logged forecasts for the last `hours` (up to 336), with the actual outcome where it's known; `available: false` where forecasts aren't logged (staging) |
 | `GET /health` | Status, app version, the loaded model's content hash (`null` if none), and live feature freshness |
 | `POST /predict` | Regime and class probabilities for the latest completed hour (no body), or for a posted window |
 | `POST /reload` | Load the model again (e.g. after its alias moved) without restarting; needs `Authorization: Bearer $RELOAD_TOKEN`. A model that fails to load or gives invalid probabilities is rejected (422) and the current one keeps serving. |
@@ -136,7 +138,7 @@ The service loads its model at startup, from one of:
 
 Without a model it still starts, and `/predict` returns 503.
 
-**Live predictions.** `POST /predict` with no body reads the latest feature window from Redis (`$REDIS_URL`, written by the streamer) and returns the regime for the hours after `bar_time`, the newest completed hour used. It returns 503 with a reason when Redis isn't configured or reachable, no window is stored, the newest hour closed more than 75 minutes ago (`$FEATURE_MAX_AGE_MINUTES`), or the stored features don't match the model. `/health` shows the same status under `features` (`fresh`, `stale`, `missing`, `unavailable` or `not_configured`).
+**Live predictions.** `POST /predict` with no body uses the latest feature window, which the API keeps in memory and refreshes from Redis every 10 seconds (`$REDIS_URL`, written by the streamer), and returns the regime for the hours after `bar_time`, the newest completed hour used. If Redis becomes unreachable, the window in memory keeps being served until it's stale. It returns 503 with a reason when Redis isn't configured, no window has been read, the newest hour closed more than 75 minutes ago (`$FEATURE_MAX_AGE_MINUTES`), or the features don't match the model. `/health` shows the status under `features` (`fresh`, `stale`, `missing`, `unavailable` or `not_configured`), and how the last read from Redis went (`store`).
 
 **Posted windows.** `/predict` also takes the last `seq_len` hourly feature rows (24 by default), oldest first, each with the raw values of `return_1h, return_6h, volatility_24h, rsi_14, macd, macd_signal, volume_zscore`:
 

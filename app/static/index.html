@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitcoin, the next 6 hours</title>
+<meta name="description" content="What the crypto-watch model expects Bitcoin to do over the next 6 hours, and how its recent calls turned out.">
+<style>
+  :root {
+    --paper: #EEF1F5;
+    --ink: #1D2433;
+    --muted: #5B6476;
+    --line: #CDD3DD;
+    --up: #2F8F6B;
+    --down: #B8323E;
+    --flat: #8A93A6;
+    --unknown: transparent;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #141A24;
+      --ink: #E6EAF0;
+      --muted: #9AA3B5;
+      --line: #2C3546;
+      --up: #4FB58E;
+      --down: #E0606A;
+      --flat: #7E889C;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 400 17px/1.55 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
+  a { color: inherit; text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+  .intro { margin: 0; color: var(--muted); }
+  .regime {
+    margin: 4px 0 8px;
+    font-size: clamp(64px, 17vw, 132px);
+    line-height: 0.95;
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    color: var(--ink);
+  }
+  .regime[data-regime="bullish"] { color: var(--up); }
+  .regime[data-regime="bearish"] { color: var(--down); }
+  .regime[data-regime="none"] { color: var(--muted); font-size: clamp(34px, 8vw, 52px); line-height: 1.05; letter-spacing: -0.025em; margin-top: 12px; }
+  .claim { margin: 0 0 28px; font-size: 21px; line-height: 1.4; max-width: 34em; }
+
+  .split { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); }
+  .split span { display: block; height: 100%; transition: width 400ms ease; }
+  .split .bearish { background: var(--down); }
+  .split .flat { background: var(--flat); }
+  .split .bullish { background: var(--up); }
+  .split-legend { display: flex; justify-content: space-between; margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 15px; }
+  .split-legend b { color: var(--ink); font-weight: 600; }
+  .meta { margin: 20px 0 0; color: var(--muted); font-size: 15px; }
+
+  section { margin-top: 56px; }
+  h2 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .lede { margin: 0 0 20px; color: var(--muted); }
+
+  .tape { display: grid; grid-template-columns: max-content 1fr; column-gap: 12px; row-gap: 4px; align-items: center; }
+  .track-name { color: var(--muted); font-size: 14px; }
+  .track { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; }
+  .cell { height: 28px; border-radius: 3px; background: var(--flat); }
+  .cell[data-regime="bullish"] { background: var(--up); }
+  .cell[data-regime="bearish"] { background: var(--down); }
+  .cell[data-regime="missing"] { background: none; border: 1px dashed var(--line); }
+  .cell[data-regime="pending"] { background: none; border: 1px solid var(--line); }
+  .cell.miss { box-shadow: inset 0 -3px 0 var(--ink); }
+  .ticks { grid-column: 2; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .ticks span { white-space: nowrap; overflow: visible; border-left: 1px solid var(--line); padding-left: 3px; }
+  .ticks span:empty { border-left: 0; }
+  .score { margin: 20px 0 0; }
+  .key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 16px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+  .key li { display: flex; align-items: center; gap: 8px; }
+  .key .cell { width: 14px; height: 14px; display: inline-block; }
+
+  .notice { padding: 16px 18px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+  .explain p { max-width: 36em; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { .split span { transition: none; } }
+  @media (max-width: 520px) {
+    main { padding-top: 32px; }
+    .claim { font-size: 19px; }
+    .cell { height: 22px; }
+    .track { gap: 1px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="intro">What the model expects Bitcoin to do over the next 6 hours</p>
+  <h1 class="regime" id="regime" data-regime="none">Loading…</h1>
+  <p class="claim" id="claim"></p>
+
+  <div id="split-wrap" hidden>
+    <div class="split" id="split" role="img" aria-label=""></div>
+    <ul class="split-legend" id="split-legend"></ul>
+  </div>
+  <p class="meta" id="meta"></p>
+
+  <section aria-labelledby="history-title">
+    <h2 id="history-title">The last 48 hours</h2>
+    <p class="lede">Top: what the model said each hour. Bottom: what happened over the following 6 hours, once that's known.</p>
+    <div id="history"></div>
+  </section>
+
+  <section class="explain" aria-labelledby="explain-title">
+    <h2 id="explain-title">How to read this</h2>
+    <p><b style="color:var(--up)">Bullish</b> means the price is expected to end the next 6 hours more than 1% higher, <b style="color:var(--down)">bearish</b> more than 1% lower, and <b>flat</b> anywhere in between. The model looks at the last day of hourly prices and volume, and gives a new answer once each hour.</p>
+    <p>Flat is the usual case: about four hours in five. A model that always said flat would look right most of the time and tell you nothing, so its real test is how it does on the hours that moved. It has to beat that simple guess, and "the next 6 hours will go like the last 6", before it's allowed to serve.</p>
+    <p>This is a course project, not financial advice.</p>
+  </section>
+
+  <footer>
+    <a href="/docs">API</a>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const NAMES = { bullish: "Bullish", bearish: "Bearish", flat: "Flat" };
+  const CLAIMS = {
+    bullish: "rise more than 1%",
+    bearish: "fall more than 1%",
+    flat: "stay within 1% either way",
+  };
+  const ORDER = ["bearish", "flat", "bullish"];
+  const $ = (id) => document.getElementById(id);
+  const time = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const hourLabel = (d) => d.toLocaleTimeString([], { hour: "numeric" });
+  const pct = (p) => `${Math.round(p * 100)}%`;
+  const ago = (seconds) => {
+    const minutes = Math.round(seconds / 60);
+    return minutes < 1 ? "just now" : minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
+  };
+
+  async function getJSON(url, options) {
+    try {
+      const response = await fetch(url, options);
+      const body = await response.json().catch(() => ({}));
+      return { ok: response.ok, status: response.status, body };
+    } catch (err) {
+      return { ok: false, status: 0, body: {} };
+    }
+  }
+
+  function showForecast(predict, health) {
+    const regime = $("regime"), claim = $("claim"), wrap = $("split-wrap");
+    if (!predict.ok) {
+      regime.dataset.regime = "none";
+      regime.textContent = "No forecast right now";
+      const stale = health.body?.features?.status === "stale";
+      claim.textContent = predict.status === 0
+        ? "The service can't be reached. This page tries again every minute."
+        : stale
+          ? "The latest prices are more than 75 minutes old, so the model isn't guessing. A new forecast appears as soon as fresh prices arrive."
+          : `The service says: ${predict.body?.detail || "no forecast available"}. This page tries again every minute.`;
+      wrap.hidden = true;
+      return;
+    }
+    const p = predict.body;
+    const start = new Date(p.bar_time);
+    const end = new Date(start.getTime() + 6 * 3600 * 1000);
+    regime.dataset.regime = p.regime;
+    regime.textContent = NAMES[p.regime];
+    claim.textContent = `${pct(p.probabilities[p.regime])} likely to ${CLAIMS[p.regime]} between ${time(start)} and ${time(end)}, your time.`;
+
+    const split = $("split"), legend = $("split-legend");
+    split.replaceChildren(...ORDER.map((r) => {
+      const s = document.createElement("span");
+      s.className = r;
+      s.style.width = `${p.probabilities[r] * 100}%`;
+      return s;
+    }));
+    split.setAttribute("aria-label", ORDER.map((r) => `${NAMES[r]} ${pct(p.probabilities[r])}`).join(", "));
+    legend.replaceChildren(...ORDER.map((r) => {
+      const li = document.createElement("li");
+      li.innerHTML = `${NAMES[r]} <b>${pct(p.probabilities[r])}</b>`;
+      return li;
+    }));
+    wrap.hidden = false;
+  }
+
+  function showMeta(health) {
+    const h = health.body || {};
+    const parts = [];
+    if (h.features?.age_seconds != null) parts.push(`Prices up to the hour that ended ${ago(h.features.age_seconds)}.`);
+    if (h.model_registry_version) parts.push(`Model version ${h.model_registry_version.split("/").pop()}, release ${h.app_version}.`);
+    $("meta").textContent = parts.join(" ");
+  }
+
+  function cell(regime, title, miss) {
+    const c = document.createElement("div");
+    c.className = "cell" + (miss ? " miss" : "");
+    c.dataset.regime = regime;
+    c.title = title;
+    return c;
+  }
+
+  function showHistory(history) {
+    const root = $("history");
+    if (!history.ok) {
+      root.innerHTML = '<p class="notice">The history couldn\'t be loaded. This page tries again every minute.</p>';
+      return;
+    }
+    if (!history.body.available) {
+      root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
+      return;
+    }
+    const points = history.body.predictions;
+    if (!points.length) {
+      root.innerHTML = '<p class="notice">No forecasts recorded in the last 48 hours yet. One is added each hour.</p>';
+      return;
+    }
+    const said = [], happened = [], rows = [];
+    let known = 0, right = 0;
+    for (const p of points) {
+      const at = new Date(p.bar_time);
+      const label = at.toLocaleString([], { weekday: "short", hour: "numeric" });
+      const predicted = p.regime || "missing";
+      const outcome = p.outcome || "pending";
+      const miss = p.regime && p.outcome && p.regime !== p.outcome;
+      if (p.regime && p.outcome) { known += 1; if (!miss) right += 1; }
+      said.push(cell(predicted, p.regime ? `${label}: said ${NAMES[p.regime]}` : `${label}: no forecast (${p.error || "error"})`, false));
+      happened.push(cell(outcome, p.outcome ? `${label}: ${NAMES[p.outcome]} (${(p.outcome_return * 100).toFixed(2)}%)` : `${label}: not known yet`, miss));
+      rows.push(`<tr><td>${label}</td><td>${p.regime ? NAMES[p.regime] : "none"}</td><td>${p.outcome ? NAMES[p.outcome] : "not known yet"}</td></tr>`);
+    }
+    const tape = document.createElement("div");
+    tape.className = "tape";
+    tape.setAttribute("aria-hidden", "true");
+    const name = (text) => { const n = document.createElement("div"); n.className = "track-name"; n.textContent = text; return n; };
+    const track = (cells) => { const t = document.createElement("div"); t.className = "track"; t.append(...cells); return t; };
+    // One tick slot per hour, labelled where the local hour is a multiple of 6,
+    // so each label sits on the hour it names.
+    const ticks = document.createElement("div");
+    ticks.className = "track ticks";
+    for (const p of points) {
+      const at = new Date(p.bar_time);
+      const t = document.createElement("span");
+      if (at.getHours() % 6 === 0) t.textContent = hourLabel(at);
+      ticks.append(t);
+    }
+    tape.append(name("Said"), track(said), name("Happened"), track(happened), ticks);
+
+    const score = document.createElement("p");
+    score.className = "score";
+    score.textContent = known
+      ? `Of the ${known} hours whose outcome is known here, the model called ${right} right. Hours without an outcome are under 6 hours old, or older than this server can check.`
+      : "No outcomes known yet: each one takes 6 hours.";
+
+    const key = document.createElement("ul");
+    key.className = "key";
+    key.innerHTML = `
+      <li><span class="cell" data-regime="bullish"></span>Bullish</li>
+      <li><span class="cell" data-regime="flat"></span>Flat</li>
+      <li><span class="cell" data-regime="bearish"></span>Bearish</li>
+      <li><span class="cell miss" data-regime="flat"></span>Called wrong</li>
+      <li><span class="cell" data-regime="pending"></span>Not known yet</li>`;
+
+    const table = document.createElement("table");
+    table.className = "visually-hidden";
+    table.innerHTML = `<caption>Forecasts and outcomes, oldest first</caption><tr><th>Hour</th><th>Said</th><th>Happened</th></tr>${rows.join("")}`;
+    root.replaceChildren(tape, score, key, table);
+  }
+
+  async function refresh() {
+    const [health, predict, history] = await Promise.all([
+      getJSON("/health"),
+      getJSON("/predict", { method: "POST" }),
+      getJSON("/predictions?hours=48"),
+    ]);
+    showForecast(predict, health);
+    showMeta(health);
+    showHistory(history);
+  }
+
+  refresh();
+  setInterval(refresh, 60 * 1000);
+})();
+</script>
+</body>
+</html>

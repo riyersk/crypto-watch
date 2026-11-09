@@ -78,3 +78,28 @@ class PredictResponse(BaseModel):
             "for the hours after it. Null when the window was posted."
         ),
     )
+
+
+class PredictionPoint(BaseModel):
+    bar_time: datetime = Field(description="The hour the prediction was made at (close time).")
+    regime: Literal["bearish", "flat", "bullish"] | None = Field(
+        default=None, description="The most likely regime for the 6 hours after it."
+    )
+    probabilities: dict[str, float] | None = None
+    model_registry_version: str | None = None
+    outcome: Literal["bearish", "flat", "bullish"] | None = Field(
+        default=None,
+        description="What actually happened in those 6 hours, once known (null until then).",
+    )
+    outcome_return: float | None = Field(
+        default=None, description="The actual 6-hour return behind the outcome."
+    )
+    error: str | None = Field(default=None, description="Why the model couldn't predict.")
+
+
+class PredictionsResponse(BaseModel):
+    available: bool = Field(
+        description="Whether this service logs its predictions (production does; staging doesn't)."
+    )
+    hours: int
+    predictions: list[PredictionPoint] = Field(default_factory=list, description="Oldest first.")
