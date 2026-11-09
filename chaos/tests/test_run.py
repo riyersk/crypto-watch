@@ -175,3 +175,17 @@ def test_a_missing_k6_summary_is_a_clear_error(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="k6 wrote no summary \\(exit 107\\)"):
         run.Load("http://10.0.0.1", 10, 60, tmp_path, "grafana/k6:1.0.0").wait()
+
+
+def test_the_probe_records_samples_until_stopped(monkeypatch):
+    answers = iter([True, False, True])
+    monkeypatch.setattr(run, "post_predict", lambda url, timeout=5.0: next(answers, True))
+    probe = run.Probe("http://10.0.0.1", interval=0.01)
+
+    probe.start()
+    while len(probe.samples) < 3:
+        pass
+    samples = probe.stop()
+
+    assert [ok for _, ok in samples[:3]] == [True, False, True]
+    assert not probe.is_alive()
