@@ -187,14 +187,26 @@ while True:
     echo "netem $impairment on $dev to $(ops_ip)" >&2
     ;;
   fill-disk)
-    # "avail" is what non-root users (the app runs as uid 10001) may still
-    # write; filling all but 16 KB of it leaves no room for a model file.
+    # Fill what non-root users (the app runs as uid 10001) may still write.
+    # Most of it at once with fallocate, leaving 256 MB: asking for exactly
+    # what df reported fails, since something always writes in between and
+    # the file needs a few blocks of its own. Then the rest as an ordinary
+    # user until the disk says full, which is exactly where the app would
+    # hit it (root keeps ext4's reserve, so the system itself keeps running).
     free_kb=$(df --output=avail / | tail -1)
-    fill_kb=$(( free_kb - 16 ))
-    [ "$fill_kb" -gt 0 ] || { echo "The disk is already full" >&2; exit 4; }
-    echo "Filling / with $(( fill_kb / 1024 )) MB" >&2
-    sudo fallocate -l "${fill_kb}K" "$FILL_FILE"
+    bulk_kb=$(( free_kb - 256 * 1024 ))
+    if [ "$bulk_kb" -gt 0 ]; then
+      echo "Filling / with $(( bulk_kb / 1024 )) MB, then the rest" >&2
+      sudo fallocate -l "${bulk_kb}K" "$FILL_FILE"
+    fi
+    # 1 MB blocks stop with up to 1 MB still free, which a model file fits in;
+    # then 4 KB blocks, appended, until the disk is full.
+    sudo -u nobody dd if=/dev/zero of="$FILL_FILE.rest" bs=1M status=none 2>/dev/null || true
+    sudo -u nobody dd if=/dev/zero of="$FILL_FILE.rest" bs=4K oflag=append conv=notrunc \
+      status=none 2>/dev/null || true
+    left_kb=$(sudo -u nobody df --output=avail / | tail -1)
     df -h / >&2
+    [ "$left_kb" -lt 64 ] || { echo "Still ${left_kb} KB free after filling" >&2; exit 4; }
     ;;
   restore)
     # Every step is attempted whatever happened before it; restore fails only
@@ -204,7 +216,7 @@ while True:
     unblock_all
     dev=$(egress_if)
     sudo tc qdisc del dev "$dev" root 2>/dev/null
-    sudo rm -f "$FILL_FILE"
+    sudo rm -f "$FILL_FILE" "$FILL_FILE.rest"
     for slot in blue green; do
       name=$(container "$slot")
       if [ "$(sudo docker inspect --format '{{.State.Status}}' "$name" 2>/dev/null)" = exited ]; then
@@ -217,7 +229,7 @@ while True:
     sudo iptables -S DOCKER-USER 2>/dev/null | grep -q -- "$CHAOS_TAG" && left+=" iptables"
     sudo iptables -S OUTPUT 2>/dev/null | grep -q -- "$CHAOS_TAG" && left+=" iptables(OUTPUT)"
     sudo tc qdisc show dev "$dev" | grep -q netem && left+=" netem"
-    [ -e "$FILL_FILE" ] && left+=" fill-file"
+    { [ -e "$FILL_FILE" ] || [ -e "$FILL_FILE.rest" ]; } && left+=" fill-file"
     set -e
     if [ -n "$left" ]; then
       echo "Still in place after restore:$left" >&2
