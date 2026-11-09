@@ -211,8 +211,11 @@ def dashboard() -> dict:
             "short",
         ),
         timeseries(
-            "Scrape status (1 = up)",
-            [target(f"up{{{ENV}}}", "{{env}}")],
+            "Scrape status and Redis reachable from the API (1 = up)",
+            [
+                target(f"up{{{ENV}}}", "{{env}} scrape"),
+                target(f"online_store_up{{{ENV}}}", "{{env}} Redis", "B"),
+            ],
             0,
             28,
             "short",

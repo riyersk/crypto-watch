@@ -24,7 +24,8 @@ Memory is capped (Prometheus 512 MB, Grafana 384 MB, node_exporter 64 MB) so the
 | `app_info{version, commit}` | The running code: release (`v1.3.0`, or `sha-<commit>` for a branch build) and commit |
 | `model_info{role, version, registry_version}`, `model_loaded_timestamp_seconds{role}` | The model each role serves (`serving`; on staging also `champion`) |
 | `model_reloads_total{result}` | `/reload` calls: `reloaded`, `unchanged`, `rejected` |
-| `features_age_seconds`, `features_available` | Age of the newest hour in Redis, read at each scrape; 1/0 for whether Redis returned a window |
+| `features_age_seconds`, `features_available` | Age of the newest hour the API has (it keeps the window in memory, refreshed from Redis every 10 s); 1/0 for whether it has a window |
+| `online_store_up` | 1 when the API's last read from Redis worked. While it's 0 the API serves the window in memory until it's stale |
 | `shadow_records_total{result}`, `shadow_model_errors_total{role}`, `shadow_last_bar_timestamp_seconds` | The shadow test, staging only |
 | `prediction_log_records_total{result}` | The prediction log, production only (below) |
 
@@ -99,7 +100,8 @@ The live data isn't touched: the injection makes the detector more sensitive, wh
 | `TargetDown` | `/metrics` unreachable for 5 minutes |
 | `NoModelLoaded` | The API is up but serves no model, for 5 minutes |
 | `FeaturesStale` | The newest stored hour is over 75 minutes old (live `/predict` refuses), for 5 minutes |
-| `FeaturesUnavailable` | Redis returns no window, for 10 minutes |
+| `OnlineStoreUnreachable` | The API can't read Redis, for 5 minutes (users notice nothing until the window in memory goes stale) |
+| `FeaturesUnavailable` | The API has no window at all, for 10 minutes |
 | `HighErrorRate` | Over 5% of requests are 5xx, for 10 minutes |
 | `HighLatencyP99` | `/predict` p99 over 200 ms (the SLO), for 10 minutes |
 | `ShadowTestErrors` | The candidate failed to score in the last hour |

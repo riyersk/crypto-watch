@@ -23,6 +23,9 @@ def no_default_model(monkeypatch, tmp_path):
     monkeypatch.delenv("RELOAD_TOKEN", raising=False)
     monkeypatch.delenv("APP_VERSION", raising=False)
     monkeypatch.delenv("RECORD_PREDICTIONS", raising=False)
+    # Read Redis on every request, so tests see a write immediately; the
+    # background refresh has its own tests (test_window_cache.py).
+    monkeypatch.setenv("WINDOW_REFRESH_SECONDS", "0")
     monkeypatch.delenv("APP_COMMIT", raising=False)
     monkeypatch.setenv("MODEL_CACHE_DIR", str(tmp_path / "model-cache"))
 

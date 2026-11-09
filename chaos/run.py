@@ -42,7 +42,7 @@ RECOVERY_S = 30.0
 REBOOT_S = 300.0
 BREAKING_POINT_RATES = (5, 10, 20, 40, 80, 160)
 SWAP_S = 30.0  # a /reload completes within 30 s
-REDIS_TIMEOUT_S = 5.0  # the API's Redis timeout; a partition must fail within it (plus margin)
+REFRESH_S = 10.0  # the API refreshes the window from Redis this often (app/live.py)
 BROKEN_IMAGE = "busybox:1.36.1"  # starts, but isn't the API: the deploy's checks must refuse it
 
 
@@ -520,29 +520,34 @@ def scenario_registry_partition(staging: Staging, args, out: Path) -> Result:
 
 
 def scenario_redis_partition(staging: Staging, args, out: Path) -> Result:
-    """4. Redis unreachable: live /predict fails fast with 503, and recovers when it's back."""
+    """4. Redis unreachable: the API keeps serving the window in memory and says Redis is down."""
     result = Result("redis-partition")
     precondition(staging, result)
     staging.run("block", "6379")
-    time.sleep(1)
+    time.sleep(REFRESH_S + 5)  # long enough for the background refresh to notice
     status, elapsed = timed_predict(staging.base_url)
     result.measured["partitioned_predict"] = {"status": status, "seconds": round(elapsed, 2)}
     result.check(
-        "fails fast",
-        status == 503 and elapsed <= REDIS_TIMEOUT_S + 2,
-        f"live /predict answered {status} in {elapsed:.1f} s "
-        f"(Redis timeout {REDIS_TIMEOUT_S:.0f} s)",
+        "keeps serving",
+        status == 200 and elapsed <= P99_MS / 1000 * 5,
+        f"live /predict answered {status} in {elapsed * 1000:.0f} ms from the window in memory",
     )
-    features = staging.live_health()["features"]["status"]
-    result.check("health says so", features == "unavailable", f"/health features: {features}")
-    staging.run("restore")
-    recovered = wait_until(staging.predict_ok, timeout=30, every=1.0)
+    features = staging.live_health()["features"]
     result.check(
-        "recovers",
-        recovered is not None,
-        f"live /predict worked again {recovered:.0f} s after Redis was reachable"
-        if recovered is not None
-        else "live /predict didn't recover within 30 s",
+        "says Redis is down",
+        features.get("store") == "unavailable" and features["status"] == "fresh",
+        f"/health: features {features['status']}, Redis {features.get('store')}",
+    )
+    staging.run("restore")
+    back = wait_until(
+        lambda: staging.live_health()["features"].get("store") == "ok", timeout=60, every=2.0
+    )
+    result.check(
+        "sees Redis again",
+        back is not None,
+        f"/health reported Redis ok {back:.0f} s after it was reachable"
+        if back is not None
+        else "/health didn't report Redis ok within 60 s",
     )
     return result
 

@@ -539,7 +539,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Scrape status (1 = up)",
+      "title": "Scrape status and Redis reachable from the API (1 = up)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -557,8 +557,19 @@
             "uid": "prometheus"
           },
           "expr": "up{job=\"crypto-watch\", env=~\"$env\"}",
-          "legendFormat": "{{env}}",
+          "legendFormat": "{{env}} scrape",
           "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "online_store_up{job=\"crypto-watch\", env=~\"$env\"}",
+          "legendFormat": "{{env}} Redis",
+          "refId": "B",
           "instant": false,
           "range": true
         }
