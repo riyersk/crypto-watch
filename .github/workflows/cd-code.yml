@@ -70,6 +70,8 @@ jobs:
         run: |
           docker buildx build --push --tag "$IMAGE_REPO:sha-$GITHUB_SHA" \
             --label "org.opencontainers.image.version=${{ needs.version.outputs.version }}" \
+            --build-arg "APP_VERSION=${{ needs.version.outputs.version }}" \
+            --build-arg "APP_COMMIT=$GITHUB_SHA" \
             --metadata-file "$RUNNER_TEMP/build.json" .
           digest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/build.json")
           echo "image=$IMAGE_REPO@$digest" >> "$GITHUB_OUTPUT"

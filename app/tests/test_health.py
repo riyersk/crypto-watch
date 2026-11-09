@@ -13,6 +13,7 @@ def test_health_returns_ok_with_versions():
     assert response.json() == {
         "status": "ok",
         "app_version": __version__,
+        "app_commit": "unknown",
         "model_version": None,
         "model_registry_version": None,
         "model_loaded_at": None,
@@ -28,3 +29,12 @@ def test_health_reports_loaded_model_version():
     response = TestClient(application).get("/health")
 
     assert response.json()["model_version"] == "7"
+
+
+def test_health_reports_the_release_and_commit_from_the_image(monkeypatch):
+    monkeypatch.setenv("APP_VERSION", "v1.3.0")
+    monkeypatch.setenv("APP_COMMIT", "abc123")
+
+    body = TestClient(create_app()).get("/health").json()
+
+    assert (body["app_version"], body["app_commit"]) == ("v1.3.0", "abc123")
