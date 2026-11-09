@@ -51,3 +51,6 @@ data/raw/source=*/
 
 # Ansible collections, installed from ansible/requirements.yml
 ansible/collections/
+
+# Chaos suite results (chaos/run.py)
+chaos/results/

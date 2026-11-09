@@ -69,6 +69,7 @@ testpaths = [
     "features/tests",
     "feature_store/tests",
     "model/tests",
+    "chaos/tests",
 ]
 pythonpath = ["."]
 addopts = "-ra"
