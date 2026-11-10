@@ -21,11 +21,12 @@ from typing import Annotated
 
 import numpy as np
 import pandas as pd
+import redis
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from app import commit, release
+from app import commit, follow, release
 from app.live import (
     Freshness,
     LiveFeaturesError,
@@ -44,6 +45,7 @@ from app.predictor import Predictor
 from app.registry import MODEL_URI_ENV, RegistryClient
 from app.schemas import (
     FeatureFreshness,
+    FollowResponse,
     HealthResponse,
     ModelInfo,
     PredictionPoint,
@@ -364,6 +366,29 @@ def create_app(
                 )
             )
         return PredictionsResponse(available=True, hours=hours, predictions=points)
+
+    @application.get("/follow", response_model=FollowResponse)
+    def follow_total() -> FollowResponse:
+        """The running return of following Crypto Watch since the first production prediction."""
+        recorder = application.state.prediction_log
+        if recorder is None:
+            return FollowResponse(available=False)
+        try:
+            state = follow.read(recorder.log.client, application.state.coin)
+        except redis.RedisError as err:
+            raise HTTPException(503, "The online store can't be reached") from err
+        if state is None:
+            return FollowResponse(available=False)
+        return FollowResponse(
+            available=True,
+            start=state.start,
+            through=state.through,
+            change=state.change,
+            holding=state.holding,
+            checks=state.checks,
+            trades=state.trades,
+            fee=state.fee,
+        )
 
     @application.get("/metrics", include_in_schema=False)
     def prometheus_metrics() -> Response:

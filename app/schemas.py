@@ -103,3 +103,18 @@ class PredictionsResponse(BaseModel):
     )
     hours: int
     predictions: list[PredictionPoint] = Field(default_factory=list, description="Oldest first.")
+
+
+class FollowResponse(BaseModel):
+    available: bool = Field(
+        description="False where predictions aren't logged, or before the first total."
+    )
+    start: datetime | None = Field(default=None, description="The first production prediction.")
+    through: datetime | None = Field(default=None, description="The newest hour included.")
+    change: float | None = Field(
+        default=None, description="Return of following Crypto Watch since start (0.01 = +1%)."
+    )
+    holding: bool | None = Field(default=None, description="In Bitcoin (true) or cash.")
+    checks: int | None = None
+    trades: int | None = None
+    fee: float | None = Field(default=None, description="Charged on each trade (0.001 = 0.1%).")

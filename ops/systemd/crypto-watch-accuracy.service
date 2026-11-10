@@ -1,5 +1,5 @@
 [Unit]
-Description=crypto-watch: score production's logged predictions against what happened
+Description=crypto-watch: score production's logged predictions, and update the follow-Crypto-Watch total
 Wants=network-online.target
 After=network-online.target
 
@@ -13,4 +13,8 @@ EnvironmentFile=/etc/crypto-watch/archive.env
 ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-default-groups python -m model.accuracy \
     --coin bitcoin --root /var/lib/crypto-watch/raw \
     --textfile /var/lib/node_exporter/textfile/crypto_watch_accuracy.prom
+# Then move the page's running "if you had followed Crypto Watch" total forward
+# (a Redis key); it runs only if the accuracy job succeeded.
+ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-default-groups python -m model.follow \
+    --coin bitcoin --root /var/lib/crypto-watch/raw
 TimeoutStartSec=10min

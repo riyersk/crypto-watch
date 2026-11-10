@@ -4,6 +4,8 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from app import follow
+from app.follow import FollowState
 from app.live import outcomes
 from app.main import create_app
 from app.predictions import PredictionLog, PredictionRecord
@@ -23,6 +25,7 @@ def test_the_page_is_served_at_the_root():
     assert response.headers["content-type"].startswith("text/html")
     assert "What Crypto Watch expects Bitcoin to do over the next 6 hours" in response.text
     assert 'id="history"' in response.text
+    assert 'id="follow"' in response.text
 
 
 def test_no_history_where_predictions_arent_logged():
@@ -108,3 +111,26 @@ def test_a_failed_hour_shows_its_error(production, model_artifact):
     last = production.get("/predictions?hours=72").json()["predictions"][-1]
 
     assert (last["regime"], last["error"]) == (None, "boom")
+
+
+def test_no_follow_total_where_predictions_arent_logged():
+    body = TestClient(create_app()).get("/follow").json()
+
+    assert body["available"] is False
+
+
+def test_no_follow_total_before_the_ops_job_first_runs(production):
+    assert production.get("/follow").json()["available"] is False
+
+
+def test_the_follow_total_from_the_ops_job(production):
+    client = production.app.state.online_store.client
+    follow.write(client, "bitcoin", FollowState(BAR - pd.Timedelta("30h"), BAR, 1.023, True, 5, 3))
+
+    body = production.get("/follow").json()
+
+    assert body["available"] is True
+    assert pd.Timestamp(body["start"]) == BAR - pd.Timedelta("30h")
+    assert pd.Timestamp(body["through"]) == BAR
+    assert body["change"] == pytest.approx(0.023)
+    assert (body["holding"], body["checks"], body["trades"], body["fee"]) == (True, 5, 3, 0.001)

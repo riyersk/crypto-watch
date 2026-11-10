@@ -86,6 +86,10 @@
   .key li { display: flex; align-items: center; gap: 8px; }
   .key .cell { width: 14px; height: 14px; display: inline-block; }
 
+  .total { margin: 4px 0 4px; font-size: clamp(48px, 13vw, 72px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; }
+  .total[data-sign="up"] { color: var(--up); }
+  .total[data-sign="down"] { color: var(--down); }
+  .since { margin: 8px 0 0; }
   .notice { padding: 16px 18px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
   .explain p { max-width: 36em; }
   footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
@@ -111,6 +115,11 @@
     <h2 id="history-title">The last 48 hours</h2>
     <p class="lede">Top: what Crypto Watch said each hour. Bottom: what happened.</p>
     <div id="history"></div>
+  </section>
+
+  <section aria-labelledby="follow-title">
+    <h2 id="follow-title">If you had followed Crypto Watch</h2>
+    <div id="follow"></div>
   </section>
 
   <section aria-labelledby="explain-title">
@@ -169,6 +178,28 @@
   function showMeta(health) {
     const version = health.body?.model_registry_version;
     $("meta").textContent = version ? `Model version ${version.split("/").pop()}` : "";
+  }
+
+  function showFollow(result) {
+    const root = $("follow");
+    if (!result.ok) {
+      root.innerHTML = '<p class="notice">The total couldn\'t be loaded. This page tries again every minute.</p>';
+      return;
+    }
+    const f = result.body;
+    if (!f.available) {
+      root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
+      return;
+    }
+    const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric" });
+    const x = f.change;
+    const sign = x >= 0.0005 ? "up" : x <= -0.0005 ? "down" : "none";
+    const total = `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`;
+    const fee = `${+(f.fee * 100).toFixed(2)}%`;
+    root.innerHTML = `
+      <p class="total" data-sign="${sign}">${total}</p>
+      <p class="since">From ${when(f.start)} to ${when(f.through)}, your time.</p>
+      <p class="fine">Start in cash. At the start and every 6 hours after, check Crypto Watch: buy Bitcoin if it says Bullish, sell if it says Bearish, and do nothing if it says Flat. Each trade costs a ${fee} fee. Past results don't predict future ones.</p>`;
   }
 
   function cell(regime, title, miss) {
@@ -247,14 +278,16 @@
   }
 
   async function refresh() {
-    const [health, predict, history] = await Promise.all([
+    const [health, predict, history, followed] = await Promise.all([
       getJSON("/health"),
       getJSON("/predict", { method: "POST" }),
       getJSON("/predictions?hours=48"),
+      getJSON("/follow"),
     ]);
     showForecast(predict, health);
     showMeta(health);
     showHistory(history);
+    showFollow(followed);
   }
 
   refresh();
