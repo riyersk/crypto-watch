@@ -64,11 +64,38 @@ env:
 jobs:
   # ---- After the candidate reaches staging ----
 
-  reload-staging:
-    name: reload staging with the candidate
+  pending:
+    name: does staging need a check?
+    # ct-model also succeeds when its new version is queued behind a candidate
+    # mid shadow test and staging didn't move; checking that candidate again
+    # would restart its shadow window. A check started by hand always runs.
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
       || (github.event_name == 'workflow_dispatch' && inputs.action == 'check-staging')
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    timeout-minutes: 10
+    outputs:
+      needed: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.needs.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --no-group dev
+
+      - id: needs
+        name: Read staging's version from MLflow
+        run: >-
+          uv run --no-sync python -m model.cd --summary "$GITHUB_STEP_SUMMARY"
+          needs-check --output "$GITHUB_OUTPUT"
+
+  reload-staging:
+    name: reload staging with the candidate
+    needs: pending
+    if: needs.pending.outputs.needed == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
     environment: staging
     timeout-minutes: 10

@@ -23,6 +23,11 @@ trained the same way differ by some amount from training noise alone
 With no production model yet, the test is skipped. Every outcome is recorded
 as tags on the model version.
 
+A candidate that passes doesn't replace one still in its shadow test (cd-model):
+it's tagged ``queued`` and ``staging`` stays, so retraining daily can't keep
+restarting a shadow test that needs a day or more. The next retrain after that
+candidate is decided becomes the candidate.
+
     uv run python -m model.validate --version 7 --raw-root data/raw
 
 Connection settings come from MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME
@@ -33,7 +38,7 @@ import argparse
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import mlflow
@@ -101,6 +106,7 @@ class Validation:
     threshold: float
     results: tuple[KSResult, ...] = ()
     review: Review | None = None
+    queued_behind: str | None = None  # passed, but staging's candidate is mid shadow test
 
     @property
     def promote(self) -> bool:
@@ -305,6 +311,24 @@ def decide(
     return (ACCEPTED if reviewed.passed else REJECTED), results, reviewed
 
 
+def undecided_candidate(client: MlflowClient, aliases: dict[str, str]) -> str | None:
+    """The version on staging if its way to production isn't decided yet, else None.
+
+    Decided means its staging check or shadow test failed, or it has a
+    promotion result. A passed shadow test still waits for its promotion.
+    """
+    staging = aliases.get(STAGING)
+    if staging is None or staging == aliases.get(PRODUCTION):
+        return None
+    tags = client.get_model_version(REGISTERED_MODEL, staging).tags
+    decided = (
+        tags.get("staging_check") == "failed"
+        or tags.get("shadow_test") == "failed"
+        or "promotion" in tags
+    )
+    return None if decided else staging
+
+
 def validate(
     client: MlflowClient,
     version: str,
@@ -344,22 +368,33 @@ def validate(
         tags["review_hours"] = str(result.review.hours)
         for name, score in result.review.scores.items():
             tags[f"review_{name}_macro_f1"] = f"{score:.4f}"
+    waiting = undecided_candidate(client, aliases) if result.promote else None
+    if waiting is not None and waiting != version:
+        tags["queued"] = waiting
+        result = replace(result, queued_behind=waiting)
     for key, value in tags.items():
         client.set_model_version_tag(REGISTERED_MODEL, version, key, value)
-    if result.promote:
+    if result.promote and result.queued_behind is None:
         client.set_registered_model_alias(REGISTERED_MODEL, STAGING, version)
     return result
+
+
+def staging_line(result: Validation) -> str:
+    if result.queued_behind is not None:
+        return (
+            f"**Queued:** `staging` stays on version **{result.queued_behind}**, whose shadow "
+            "test isn't decided yet, so it isn't restarted. The first retrain after that "
+            "becomes the next candidate."
+        )
+    return f"`staging` now points to version **{result.version}**."
 
 
 def summary(result: Validation) -> str:
     """Markdown for the GitHub job summary."""
     lines = ["## Validation against production", ""]
     if result.status == SKIPPED:
-        lines.append(
-            f"No `production` model yet, so the KS test was skipped. "
-            f"`staging` now points to version **{result.version}**."
-        )
-        return "\n".join(lines) + "\n"
+        lines.append("No `production` model yet, so the KS test was skipped.")
+        return "\n".join([*lines, "", staging_line(result)]) + "\n"
 
     lines += [
         f"Candidate version **{result.version}** vs production version "
@@ -387,12 +422,12 @@ def summary(result: Validation) -> str:
             "",
         ]
     if result.status == PASSED:
-        lines.append(f"**Passed.** `staging` now points to version **{result.version}**.")
+        lines.append(f"**Passed.** {staging_line(result)}")
     elif result.status == ACCEPTED:
         lines.append(
-            f"**Accepted after review:** different from production, and at least as good on "
-            f"hours neither model trained on. `staging` now points to version "
-            f"**{result.version}**; the shadow test won't check this KS difference again."
+            "**Accepted after review:** different from production, and at least as good on "
+            f"hours neither model trained on. {staging_line(result)} The shadow test won't "
+            "check this KS difference again."
         )
     else:
         lines.append(
