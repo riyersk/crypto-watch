@@ -50,7 +50,7 @@ class TrainConfig:
 
 @dataclass
 class TrainResult:
-    model: RegimeEnsemble
+    model: RegimeEnsemble | RegimeLSTM  # one member is saved as a plain LSTM
     scaler: Standardizer
     metrics: dict[str, Any]
     history: list[dict[str, float]] = field(default_factory=list)
@@ -164,7 +164,9 @@ def train_model(
         history += [
             {"member": i, "step": len(history) + n + 1, **row} for n, row in enumerate(rows)
         ]
-    model = RegimeEnsemble.of(members).eval()
+    # One member stays a plain LSTM, so its artifact is in the original format
+    # that every released image loads (see TRAIN_ENSEMBLE in docs/ops/retraining.md).
+    model = members[0].eval() if config.ensemble == 1 else RegimeEnsemble.of(members).eval()
 
     h = label_config.horizon_bars
     past_returns = (bars.price / bars.price.shift(h) - 1).reindex(times[test])

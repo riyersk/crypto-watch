@@ -8,7 +8,7 @@ import torch
 from features.build import FEATURE_COLUMNS
 from model import train
 from model.labels import LabelConfig
-from model.lstm import RegimeEnsemble, load_model
+from model.lstm import LSTMConfig, RegimeEnsemble, RegimeLSTM, load_model
 from model.sequences import Standardizer
 
 # Small and fast: a few epochs on synthetic data, checking the mechanics, not accuracy.
@@ -61,6 +61,20 @@ def test_each_member_trains_with_its_own_seed():
     assert [row["step"] for row in result.history] == list(range(1, len(result.history) + 1))
     first, second = (torch.cat([p.flatten() for p in m.parameters()]) for m in members)
     assert not torch.equal(first, second)
+
+
+def test_one_member_is_saved_in_the_original_single_model_format(tmp_path):
+    single = train.TrainConfig(**{**FAST.__dict__, "ensemble": 1})
+    result = train.train_model(make_bars(), LabelConfig(), single)
+
+    path = train.save_artifact(result, LabelConfig(), single, tmp_path)
+    artifact = torch.load(path, weights_only=True)
+
+    # What images before ensembles load: no ensemble_size, an LSTM's own keys.
+    assert "ensemble_size" not in artifact
+    assert all(not key.startswith("members.") for key in artifact["state_dict"])
+    reloaded = RegimeLSTM(LSTMConfig(**artifact["lstm_config"]))
+    reloaded.load_state_dict(artifact["state_dict"])
 
 
 def test_too_little_data_raises():

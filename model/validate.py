@@ -54,9 +54,10 @@ from model.tracking import MODEL_ARTIFACT_DIR, REGISTERED_MODEL
 
 STAGING, PRODUCTION = "staging", "production"
 DEFAULT_HOURS = 7 * 24  # score the last week of hours
-# Set from model.ks_noise (monitoring/ks_noise.json; see docs/ops/retraining.md).
-DEFAULT_THRESHOLD = 0.3  # largest KS statistic per regime that counts as training noise
-DEFAULT_F1_MARGIN = 0.05  # how much lower than production's macro-F1 still counts as equal
+# Measured with model.ks_noise for 5-member ensembles (monitoring/ks_noise.json; see
+# docs/ops/retraining.md): equivalent models differed by up to 0.53 KS and 0.063 macro-F1.
+DEFAULT_THRESHOLD = 0.6  # largest KS statistic per regime that counts as training noise
+DEFAULT_F1_MARGIN = 0.07  # how much lower than production's macro-F1 still counts as equal
 # The review's sanity limits, the same as the shadow test's class-share check.
 MAX_SHARE = 0.9  # largest share of hours one regime may get...
 SHARE_MARGIN = 0.1  # ...unless production's share of that regime is within this

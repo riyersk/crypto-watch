@@ -214,8 +214,7 @@ def test_metrics_include_when_the_production_model_was_registered(reference, tmp
         for s in family.samples
     }
     assert (
-        samples["crypto_watch_production_model_created_timestamp_seconds"]
-        == registered.timestamp()
+        samples["crypto_watch_production_model_created_timestamp_seconds"] == registered.timestamp()
     )
 
 
