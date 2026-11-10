@@ -54,7 +54,7 @@ env:
   SHADOW_HOURS: ${{ vars.SHADOW_HOURS || '72' }}
   SHADOW_P99_MS: ${{ vars.SHADOW_P99_MS || '200' }}
   SHADOW_MAX_SHARE: ${{ vars.SHADOW_MAX_SHARE || '0.9' }}
-  SHADOW_MAX_KS: ${{ vars.SHADOW_MAX_KS || '0.5' }}
+  SHADOW_MAX_KS: ${{ vars.SHADOW_MAX_KS || '0.7' }}
   SHADOW_MIN_STAT_HOURS: ${{ vars.SHADOW_MIN_STAT_HOURS || '24' }}
   SHADOW_SHARE_MARGIN: ${{ vars.SHADOW_SHARE_MARGIN || '0.1' }}
   SHADOW_DISTURBED_FACTOR: ${{ vars.SHADOW_DISTURBED_FACTOR || '3' }}
@@ -174,6 +174,7 @@ jobs:
       action: ${{ steps.plan.outputs.action }}
       version: ${{ steps.plan.outputs.version }}
       production: ${{ steps.plan.outputs.production }}
+      skip_ks: ${{ steps.plan.outputs.skip_ks }}
     steps:
       - uses: actions/checkout@v6
 
@@ -200,6 +201,7 @@ jobs:
     timeout-minutes: 10
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      SKIP_KS: ${{ needs.plan.outputs.skip_ks }}
     outputs:
       status: ${{ steps.evaluate.outputs.status }}
     steps:
@@ -223,9 +225,13 @@ jobs:
       - id: evaluate
         name: Evaluate the records on staging
         run: |
+          # A candidate accepted by validation's review differs from production
+          # by design; KS can't exceed 1, so 1.01 turns the check off.
+          max_ks="$SHADOW_MAX_KS"
+          if [ "$SKIP_KS" = true ]; then max_ks=1.01; fi
           ops/cd-model/on-host.sh "$STAGING_HOST" evaluate --challenger "$MODEL_NAME/$VERSION" \
             --hours "$SHADOW_HOURS" --max-p99-ms "$SHADOW_P99_MS" \
-            --max-share "$SHADOW_MAX_SHARE" --max-ks "$SHADOW_MAX_KS" \
+            --max-share "$SHADOW_MAX_SHARE" --max-ks "$max_ks" \
             --min-stat-hours "$SHADOW_MIN_STAT_HOURS" --share-margin "$SHADOW_SHARE_MARGIN" \
             --disturbed-factor "$SHADOW_DISTURBED_FACTOR" --latency-ratio "$SHADOW_LATENCY_RATIO" \
             > "$RUNNER_TEMP/shadow.json"

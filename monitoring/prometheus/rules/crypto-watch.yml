@@ -145,6 +145,20 @@ groups:
             Its KS statistic against the training data has been over its threshold for
             {{ $value }} consecutive hours. monitor.yml starts retraining (at most once a day).
 
+      - alert: ProductionModelStale
+        # Retraining runs daily; a candidate reaches production about a day
+        # later. A week without a new one means every retrain since was
+        # rejected (or retraining stopped), which a person should look at.
+        expr: time() - crypto_watch_production_model_created_timestamp_seconds > 7 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: The production model is over a week old
+          description: >-
+            No retrained model has reached production in 7 days. Check the latest
+            ct-model runs: a rejection's reasons are in its job summary and the
+            version's review_failed tag (docs/ops/retraining.md).
+
       - alert: DriftJobStale
         expr: time() - crypto_watch_drift_last_run_timestamp_seconds > 3 * 3600
         labels:

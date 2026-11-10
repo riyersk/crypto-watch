@@ -28,7 +28,7 @@ import pandas as pd
 from mlflow import MlflowClient
 
 from model.tracking import REGISTERED_MODEL
-from model.validate import PRODUCTION, STAGING
+from model.validate import ACCEPTED, PRODUCTION, STAGING
 
 
 @dataclass(frozen=True)
@@ -37,11 +37,14 @@ class Plan:
     version: str | None
     production: str | None
     reason: str
+    # The offline review already accepted this candidate's KS difference from
+    # production, so the shadow test shouldn't check the same difference again.
+    skip_ks: bool = False
 
     def outputs(self) -> str:
         return (
             f"action={self.action}\nversion={self.version or ''}\n"
-            f"production={self.production or ''}\n"
+            f"production={self.production or ''}\nskip_ks={str(self.skip_ks).lower()}\n"
         )
 
 
@@ -93,7 +96,13 @@ def plan(
                 f"about {left:.0f} hours left (due {due.isoformat()})."
             )
             return Plan("none", version, production, reason)
-        return Plan("evaluate", version, production, f"Evaluating version {version}'s shadow test.")
+        skip_ks = tags.get("ks_test") == ACCEPTED
+        reason = f"Evaluating version {version}'s shadow test."
+        if skip_ks:
+            reason += (
+                " Its KS difference from production was accepted offline, so it's not checked."
+            )
+        return Plan("evaluate", version, production, reason, skip_ks)
     if shadow != "passed":
         reason = f"Version {version} failed its shadow test; it won't be promoted."
         return Plan("none", version, production, reason)

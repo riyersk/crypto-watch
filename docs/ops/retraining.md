@@ -7,9 +7,12 @@ trigger ──► train (train.yml) ──► evaluation gate ──► register
                                        │ fail                │
                                        ▼                     ▼
                                     blocked        KS test vs @production ──► staging → N
+                                                          │ beyond training noise   ▲
+                                                          ▼                         │ pass
+                                                   automatic review ────────────────┘
                                                           │ fail
                                                           ▼
-                                                       blocked
+                                                  rejected (production unchanged)
 ```
 
 ## Triggers
@@ -30,12 +33,28 @@ gh api repos/siyer5_ncstate/crypto-watch/dispatches -f event_type=drift-detected
 
 ## Steps
 
-1. **Train** (`train.yml`): trains on the raw archive as of now, logs the run to MLflow (parameters, metrics with baselines, data lineage, git commit, model file) and writes the results to the job summary.
+1. **Train** (`train.yml`): trains a seed ensemble ([below](#training-noise-and-the-ensemble)) on the raw archive as of now, logs the run to MLflow (parameters, metrics with baselines, data lineage, git commit, model file) and writes the results to the job summary.
 2. **Evaluation gate**: the model must beat every baseline (always flat, persistence) on test macro-F1 over the same test period. If it does, it's registered as a new version of `crypto-watch-regime`, tagged `evaluation=passed`. If not, nothing is registered and the pipeline stops as **blocked**.
-3. **KS test** (`model.validate`): the candidate and the `production` model each predict the last week of hours, and for each regime the two distributions of predicted probability are compared with a two-sample Kolmogorov-Smirnov test. A statistic of 0 means identical behavior and 1 means completely different. The candidate passes if every regime's statistic is **below 0.3**. This catches a retrained model that would behave very differently from what's serving, which a person should look at before it's deployed. With no `production` model yet (the first run), the test is skipped.
-4. **Promote to staging**: on pass or skip, `staging` moves to the new version, which deploys it to the staging environment. On failure, the aliases don't change and the run fails as **blocked**.
+3. **KS test** (`model.validate`): the candidate and the `production` model each predict the last week of hours, and for each regime the two distributions of predicted probability are compared with a two-sample Kolmogorov-Smirnov test (0 means identical behavior, 1 completely different). If every regime's statistic is **below 0.6**, the difference is within training noise ([measured](#training-noise-and-the-thresholds)): the candidate behaves like production with more data, and passes. With no `production` model yet (the first run), the test is skipped.
+4. **Automatic review**, when the KS difference is beyond training noise. A better model is supposed to behave differently, and a broken one does too; KS can't tell which, so the review does. All of:
+   - **class share:** no regime predicted for more than 90% of the last week's hours, unless production's share of that regime is within 10 points (the shadow test's rule)
+   - **training data:** at least 95% as many training examples as production (much less points to an archive or feature problem)
+   - **head-to-head:** on the candidate's test hours that neither model trained on (from the start of production's own test split, so not its validation hours either), the candidate's macro-F1 beats persistence's and is at most **0.07** below production's (the measured noise between equivalent models), with at least 48 such hours
 
-Every outcome is recorded on the model version as tags (`evaluation`, `ks_test`, `ks_max_statistic`, `ks_vs_production_version`) and in the run's job summary. Nothing goes to GitHub artifacts.
+   Pass: `accepted_after_review`. Fail: `rejected`, the aliases don't change, and the run fails; production keeps its model, which is safe. Rejections only need a person when they keep happening, which `ProductionModelStale` catches ([monitoring.md](monitoring.md#alerts)).
+5. **Promote to staging**: on pass, skip or acceptance, `staging` moves to the new version, which deploys it to the staging environment.
+
+Every outcome is recorded on the model version as tags and in the run's job summary. Nothing goes to GitHub artifacts.
+
+| Tag | Values |
+|---|---|
+| `evaluation` | `passed` (only passing versions are registered) |
+| `ks_test` | `passed`, `accepted_after_review`, `rejected`, `skipped` |
+| `ks_max_statistic`, `ks_threshold`, `ks_hours`, `ks_vs_production_version` | the KS comparison |
+| `review_failed` | the review checks that failed, comma-separated (empty when it passed) |
+| `review_hours`, `review_candidate_macro_f1`, `review_production_macro_f1`, `review_persistence_macro_f1` | the head-to-head |
+
+The summary shows KS statistics but no p-values: consecutive hours are strongly correlated, so 168 hourly samples carry far less information than a KS test assumes, and its p-values would be misleadingly small.
 
 ## After staging: `cd-model.yml`
 
@@ -62,7 +81,7 @@ ct-model moves staging ──► reload staging ──► health check on produc
    - no hour where the candidate failed to score
    - latency: the challenger's median at most 1.5 times the champion's, hour by hour (ignored when the challenger's median is under 20 ms), and within 200 ms unless the champion wasn't either (one scoring an hour can't estimate a p99; the p99 of real requests is the chaos suite's and the `HighLatencyP99` alert's job)
    - no regime predicted for more than 90% of hours
-   - for each regime, KS statistic against the champion's predictions below 0.5 (looser than the offline 0.3: 72 pairs is a small sample); skipped when there's no production model yet
+   - for each regime, KS statistic against the champion's predictions below 0.7 (looser than the offline 0.6: 24 to 72 hourly pairs are a smaller sample than a week, so equivalent models differ more by chance); skipped when there's no production model yet, and when validation's review already accepted the candidate's KS difference (`ks_test=accepted_after_review`: the plan step passes `--max-ks 1.01`, which no statistic exceeds)
 
    Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
 4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
@@ -83,7 +102,7 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | `SHADOW_HOURS` | 72 |
 | `SHADOW_P99_MS` (the shadow test's limit on the median; the name is kept so existing settings still apply), `HEALTH_P99_MS` | 200 |
 | `SHADOW_MAX_SHARE` | 0.9 |
-| `SHADOW_MAX_KS` | 0.5 |
+| `SHADOW_MAX_KS` | 0.7 |
 | `SHADOW_MIN_STAT_HOURS` | 24 |
 | `SHADOW_SHARE_MARGIN` | 0.1 |
 | `SHADOW_DISTURBED_FACTOR` | 3 |
@@ -162,6 +181,52 @@ ssh crypto-prod 'curl -s -X POST -H "Authorization: Bearer $(sudo sed -n "s/^REL
 
 **Testing the KS path.** The first pipeline run skips the KS test because there's no production model. To see a real comparison, promote that first version with step 3, then run the pipeline again: `gh workflow run ct-model.yml --field device=cpu`.
 
-## Choosing the threshold
+## Training noise and the ensemble
 
-0.3 is a starting point. Two models trained on overlapping data usually differ by much less; a statistic above 0.3 on any regime means a large share of hours would get noticeably different probabilities. Watch the `ks_max_statistic` tags as versions accumulate and adjust with `model.validate --threshold` (in the workflow) if it blocks good models or passes surprising ones.
+Two models trained on the same data with the same code still differ, from the random seed alone: initial weights, batch order, and the epoch early stopping keeps. The KS test can only flag a difference beyond that, so `model.ks_noise` measures it: it trains several models on exactly the same data (one `--as-of`), changing only the seeds, and compares every pair on the hours `model.validate` scores.
+
+Measured 2026-11-10 with data as of 02:00 UTC (1,458 training examples; macOS, CPU):
+
+| Between equivalent models | 1 member (8 models) | **5 members** (6 models) | 10 members (6 models) |
+|---|---|---|---|
+| KS, worst regime per pair: median | 0.58 | 0.24 | 0.30 |
+| KS, worst regime per pair: 95th percentile | 0.80 | 0.48 | 0.46 |
+| KS, worst regime per pair: largest | 0.81 | 0.53 | 0.48 |
+| Test macro-F1 difference: largest | 0.11 | 0.06 | 0.07 |
+| Test macro-F1: mean (range) | 0.44 (0.41–0.52) | 0.44 (0.40–0.47) | 0.45 (0.41–0.47) |
+
+**A single model is dominated by its seed.** Two seeds on the same data differed by up to 0.81 in KS, more than any retrain on new data, and by up to 0.11 in test macro-F1. Gates calibrated to that would let nearly anything through. (Versions 3 and 4 differed by only 0.29 because they shared seed 42, which every retrain uses; but that only hides the noise, it doesn't remove it.)
+
+**So the model is an ensemble.** `model.train --ensemble 5` trains five members with seeds 42 to 46, each with its own early stopping, and the model predicts their average probability (`model.lstm.RegimeEnsemble`). That removes most of the noise; ten members removed no more (the median even rose, within what 15 pairs can resolve), because what's left is shared by all members: the same training data and the same validation hours for early stopping. Average quality is unchanged, about 0.44 against persistence's 0.37. Five members train in about a minute on CPU (the 30 trainings for the measurement took 7 minutes), and scoring stays a few milliseconds at most, far inside the 200 ms SLO.
+
+The full measurements are in `monitoring/ks_noise.json` (5 members, the one in use), `monitoring/ks_noise_single_model.json` and `monitoring/ks_noise_10_members.json`.
+
+## Training noise and the thresholds
+
+From the 5-member measurement, by one rule: the largest difference between equivalent models, plus a margin.
+
+| Setting | Value | From |
+|---|---|---|
+| KS threshold (`model.validate --threshold`) | **0.6** | largest pair 0.53, plus 0.05, rounded up to 0.05 |
+| Macro-F1 margin of the head-to-head (`--f1-margin`) | **0.07** | largest difference 0.063, rounded up to 0.01 |
+
+Above the KS threshold a candidate isn't rejected, only reviewed, so the threshold mostly decides how often the review runs; the macro-F1 margin decides acceptance. For scale, chaos scenario 10's untrained model differs from production by about 0.8 in KS, and its macro-F1 is far below persistence's.
+
+**Measure again** when the model (architecture, size, members), the features, or the amount of training data change substantially (a doubling, say), and set both values from the new result:
+
+```bash
+uv run python -m model.ks_noise --as-of <a recent hour> --models 6 --ensemble 5 \
+    --output monitoring/ks_noise.json
+```
+
+It prints the table and suggested values; record the measurement and the choice here.
+
+### Rolling out ensembles
+
+An image that can load ensemble artifacts must serve staging and production before a retrain produces one: older images only read single-model artifacts. `train.yml` therefore trains `vars.TRAIN_ENSEMBLE` members, default **1**: a single model, saved in the original format that every image loads. Once a release with ensemble loading (v1.6.0) is in production:
+
+```bash
+gh variable set TRAIN_ENSEMBLE --body 5
+```
+
+The first ensemble differs from the single-model production by about a single model's seed noise, so it will usually go to the review rather than pass on KS; that's what the review is for.

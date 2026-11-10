@@ -139,9 +139,13 @@ jobs:
         run: aws s3 sync s3://crypto-watch-457663127228/raw data/raw --only-show-errors
 
       - name: Train
+        # TRAIN_ENSEMBLE: members per model (#61). 1 trains a single model,
+        # which every released image can load; set it to 5 once the image
+        # serving staging and production loads ensembles (v1.6.0 or later).
         run: >-
           uv run --no-sync python -m model.train
           --device ${{ inputs.device == 'gpu' && 'cuda' || 'cpu' }}
+          --ensemble ${{ vars.TRAIN_ENSEMBLE || '1' }}
           ${{ !inputs.register && '--no-register' || '' }}
 
       - name: Training summary
