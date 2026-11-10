@@ -181,3 +181,21 @@ def model_input(window: OnlineWindow, predictor: Predictor) -> np.ndarray:
             f"Stored window has {len(window.values)} hours; the model needs {predictor.seq_len}"
         )
     return window.values[-predictor.seq_len :].astype(np.float32)
+
+
+def outcomes(window: OnlineWindow | None) -> dict[pd.Timestamp, float]:
+    """The actual 6-hour return after each hour, from the live window, where it's known.
+
+    ``return_6h`` at hour T is the return from T-6 to T, so the outcome of a
+    prediction made at hour H is ``return_6h`` at H+6: the window's 24 hours
+    give outcomes for predictions up to 18 hours old. Older ones need the raw
+    archive (``model.accuracy`` on the ops instance).
+    """
+    if window is None or "return_6h" not in window.feature_columns:
+        return {}
+    column = list(window.feature_columns).index("return_6h")
+    hours = pd.date_range(end=window.bar_time, periods=len(window.values), freq="h")
+    return {
+        hour - pd.Timedelta(hours=6): float(value)
+        for hour, value in zip(hours, window.values[:, column], strict=True)
+    }

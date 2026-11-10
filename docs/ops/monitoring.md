@@ -8,7 +8,7 @@ Prometheus on the ops instance scrapes `/metrics` on staging and production ever
 | Scrape targets | `/etc/prometheus/crypto-watch-targets.yml` (the hosts' private IPs; not in the repo) | |
 | Grafana (from Grafana's apt repository, held at the installed version) | `grafana-server.service`, `127.0.0.1:3000` | data source and dashboard: `monitoring/grafana/`; settings: `ops/systemd/grafana-server.service.d/crypto-watch.conf` |
 | node_exporter 1.9.1 | `node-exporter.service`, `127.0.0.1:9100`: the ops instance's CPU, memory and disk, plus metrics files in `/var/lib/node_exporter/textfile` | `ops/systemd/node-exporter.service` |
-| Delayed accuracy | `crypto-watch-accuracy.timer`, hourly at :10 | `model/accuracy.py`, `ops/systemd/crypto-watch-accuracy.*` |
+| Delayed accuracy, and the page's follow total | `crypto-watch-accuracy.timer`, hourly at :10 | `model/accuracy.py`, `model/follow.py`, `ops/systemd/crypto-watch-accuracy.*` |
 | Input drift | `crypto-watch-drift.timer`, hourly at :12; settings in `/etc/crypto-watch/monitoring.env` (root only) | `model/drift.py`, `monitoring/drift_thresholds.json`, `ops/systemd/crypto-watch-drift.*` |
 | Retraining on drift | `monitor.yml` on the CI runner, started hourly at :52 by a timer there ([ci-runner.md](ci-runner.md#scheduled-workflows)) | `.github/workflows/monitor.yml` |
 
@@ -50,6 +50,29 @@ It writes them to a file node_exporter serves, so they reach Prometheus with the
 | `crypto_watch_newest_resolved_timestamp_seconds`, `crypto_watch_accuracy_last_run_timestamp_seconds` | Newest resolved hour; when the job last ran |
 
 The numbers start meaning something once there are a few days of resolved hours: the alert below waits for 72.
+
+### The page's "If you had followed Crypto Watch" total
+
+Right after the accuracy job, the same unit runs `model.follow`. It replays a simple rule over production's predictions, starting from the first one ever logged (2026-11-09 01:00 UTC):
+
+- start in cash
+- at the first prediction and every 6 hours after, buy Bitcoin on bullish, sell on bearish, and do nothing on flat
+- pay 0.1% on each trade
+
+Hourly prices come from the raw archive. The result is one Redis key, `crypto-watch:follow:bitcoin`, which holds:
+
+- the start
+- the newest hour included
+- the value
+- whether it's in Bitcoin
+- the number of checks and trades
+
+The API serves it at `/follow`, on production only. The page shows only the number and its start, so the rule and the fee are documented here and in the README. It's an illustration, not a trading strategy: past results don't predict future ones.
+
+Each run continues from the stored total, so the log's 14-day retention doesn't matter while the job runs. Checking every 6 hours gives each call the 6 hours it's about. Running hourly gives the same total as one run over everything, and a test checks that.
+
+- **If the job stops for more than 14 days**, the checks in the missing stretch find no prediction and keep the position.
+- **Deleting the key** restarts the total from the oldest prediction still in the log.
 
 ## Input drift and retraining
 
@@ -247,6 +270,8 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
     journalctl -u crypto-watch-accuracy.service -n 3 --no-pager
     cat /var/lib/node_exporter/textfile/crypto_watch_accuracy.prom
     ```
+
+    The last log line is the follow total, for example `{"start": "2026-11-09T01:00:00+00:00", "through": ..., "value": 1.0123, ...}`.
 
     Until production logs predictions, the log line shows `"logged": 0` and the file has no `crypto_watch_macro_f1` yet.
 

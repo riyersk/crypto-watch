@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitcoin, the next 6 hours</title>
+<meta name="description" content="What Crypto Watch expects Bitcoin to do over the next 6 hours, and how its recent calls turned out.">
+<style>
+  :root {
+    --paper: #EEF1F5;
+    --ink: #1D2433;
+    --muted: #5B6476;
+    --line: #CDD3DD;
+    --up: #2F8F6B;
+    --down: #B8323E;
+    --flat: #8A93A6;
+    --unknown: transparent;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #141A24;
+      --ink: #E6EAF0;
+      --muted: #9AA3B5;
+      --line: #2C3546;
+      --up: #4FB58E;
+      --down: #E0606A;
+      --flat: #7E889C;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 400 17px/1.55 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
+  a { color: inherit; text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+  .intro { margin: 0; color: var(--muted); }
+  .regime {
+    margin: 4px 0 8px;
+    font-size: clamp(64px, 17vw, 132px);
+    line-height: 0.95;
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    color: var(--ink);
+  }
+  .regime[data-regime="bullish"] { color: var(--up); }
+  .regime[data-regime="bearish"] { color: var(--down); }
+  .regime[data-regime="none"] { color: var(--muted); font-size: clamp(34px, 8vw, 52px); line-height: 1.05; letter-spacing: -0.025em; margin-top: 12px; }
+  .claim { margin: 0 0 12px; font-size: 21px; line-height: 1.4; max-width: 34em; }
+
+  .meta { margin: 0; color: var(--muted); font-size: 15px; }
+  .meanings { border-collapse: collapse; margin-top: 20px; }
+  .meanings th { text-align: left; font-weight: 600; padding: 10px 24px 10px 0; white-space: nowrap; vertical-align: top; }
+  .meanings th .cell { display: inline-block; width: 12px; height: 12px; margin-right: 10px; vertical-align: -1px; }
+  .meanings td { padding: 10px 0; color: var(--ink); }
+  .meanings tr + tr th, .meanings tr + tr td { border-top: 1px solid var(--line); }
+  .fine { margin: 20px 0 0; color: var(--muted); font-size: 15px; }
+
+  section { margin-top: 56px; }
+  h2 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .lede { margin: 0 0 20px; color: var(--muted); }
+
+  .tape { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 12px; row-gap: 4px; align-items: center; }
+  .track-name { color: var(--muted); font-size: 14px; }
+  .track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+  .cell { height: 28px; border-radius: 3px; background: var(--flat); }
+  .cell[data-regime="bullish"] { background: var(--up); }
+  .cell[data-regime="bearish"] { background: var(--down); }
+  .cell[data-regime="missing"] { background: none; border: 1px dashed var(--line); }
+  .cell[data-regime="pending"] { background: none; border: 1px solid var(--line); }
+  .cell.miss { box-shadow: inset 0 -3px 0 var(--ink); }
+  .ticks { grid-column: 2; color: var(--muted); font-size: 13px; margin-top: 2px; overflow: hidden; }
+  .ticks span { white-space: nowrap; overflow: visible; border-left: 1px solid var(--line); padding-left: 3px; }
+  .ticks span:empty { border-left: 0; }
+  .score { margin: 20px 0 0; }
+  .key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 16px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+  .key li { display: flex; align-items: center; gap: 8px; }
+  .key .cell { width: 14px; height: 14px; display: inline-block; }
+
+  .total { margin: 4px 0 4px; font-size: clamp(48px, 13vw, 72px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; }
+  .total[data-sign="up"] { color: var(--up); }
+  .total[data-sign="down"] { color: var(--down); }
+  .notice { padding: 16px 18px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+  .nowrap { white-space: nowrap; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 520px) {
+    main { padding-top: 32px; }
+    .claim { font-size: 19px; }
+    .cell { height: 22px; }
+    .track { gap: 1px; }
+    .ticks .minor { visibility: hidden; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="intro">What Crypto Watch expects Bitcoin to do over the next 6 hours</p>
+  <h1 class="regime" id="regime" data-regime="none">Loading…</h1>
+  <p class="claim" id="claim"></p>
+
+  <p class="meta" id="meta"></p>
+
+  <section aria-labelledby="history-title">
+    <h2 id="history-title">The last 48 hours</h2>
+    <p class="lede">Top: what Crypto Watch said each hour. Bottom: what happened.</p>
+    <div id="history"></div>
+    <table class="meanings" aria-label="What the answers mean">
+      <tr><th scope="row"><span class="cell" data-regime="bullish"></span>Bullish</th><td>The price ends the next 6 hours more than 1% higher.</td></tr>
+      <tr><th scope="row"><span class="cell" data-regime="flat"></span>Flat</th><td>The price ends the next 6 hours within 1% of where it is.</td></tr>
+      <tr><th scope="row"><span class="cell" data-regime="bearish"></span>Bearish</th><td>The price ends the next 6 hours more than 1% lower.</td></tr>
+    </table>
+  </section>
+
+  <section aria-labelledby="follow-title">
+    <h2 id="follow-title">Total return if you had followed Crypto Watch</h2>
+    <div id="follow"></div>
+    <p class="fine">This is a DevOps project and does not constitute financial advice.</p>
+  </section>
+
+
+  <footer>
+    <a href="/docs">API</a>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const NAMES = { bullish: "Bullish", bearish: "Bearish", flat: "Flat" };
+  const $ = (id) => document.getElementById(id);
+  const time = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const timeZoned = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const hourLabel = (d) => d.toLocaleTimeString([], { hour: "numeric" });
+
+  async function getJSON(url, options) {
+    try {
+      const response = await fetch(url, options);
+      const body = await response.json().catch(() => ({}));
+      return { ok: response.ok, status: response.status, body };
+    } catch (err) {
+      return { ok: false, status: 0, body: {} };
+    }
+  }
+
+  function showForecast(predict, health) {
+    const regime = $("regime"), claim = $("claim");
+    if (!predict.ok) {
+      regime.dataset.regime = "none";
+      regime.textContent = "No forecast right now";
+      const stale = health.body?.features?.status === "stale";
+      claim.textContent = predict.status === 0
+        ? "The service can't be reached. This page tries again every minute."
+        : stale
+          ? "The latest prices are too old for a forecast. A new one appears as soon as fresh prices arrive."
+          : "There's no forecast available at the moment. This page tries again every minute.";
+      return;
+    }
+    const p = predict.body;
+    const start = new Date(p.bar_time);
+    const end = new Date(start.getTime() + 6 * 3600 * 1000);
+    regime.dataset.regime = p.regime;
+    regime.textContent = NAMES[p.regime];
+    claim.textContent = `From ${time(start)} to ${timeZoned(end)}.`;
+  }
+
+  function showMeta(health) {
+    const version = health.body?.model_registry_version;
+    $("meta").textContent = version ? `Model version ${version.split("/").pop()}` : "";
+  }
+
+  function showFollow(result) {
+    const root = $("follow");
+    const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", timeZoneName: "short" });
+    if (!result.ok) {
+      root.innerHTML = '<p class="notice">The total couldn\'t be loaded. This page tries again every minute.</p>';
+      return;
+    }
+    const f = result.body;
+    const title = $("follow-title");
+    title.textContent = "Total return if you had followed Crypto Watch";
+    if (f.available) {
+      const date = document.createElement("span");
+      date.className = "nowrap";
+      date.textContent = `${when(f.start)}:`;
+      title.append(" starting from ", date);
+    }
+    if (!f.available) {
+      root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
+      return;
+    }
+    const x = f.change;
+    const sign = x >= 0.0005 ? "up" : x <= -0.0005 ? "down" : "none";
+    const total = `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`;
+    root.innerHTML = `
+      <p class="total" data-sign="${sign}">${total}</p>`;
+  }
+
+  function cell(regime, title, miss) {
+    const c = document.createElement("div");
+    c.className = "cell" + (miss ? " miss" : "");
+    c.dataset.regime = regime;
+    c.title = title;
+    return c;
+  }
+
+  function showHistory(history) {
+    const root = $("history");
+    if (!history.ok) {
+      root.innerHTML = '<p class="notice">The history couldn\'t be loaded. This page tries again every minute.</p>';
+      return;
+    }
+    if (!history.body.available) {
+      root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
+      return;
+    }
+    const points = history.body.predictions;
+    if (!points.length) {
+      root.innerHTML = '<p class="notice">No forecasts recorded in the last 48 hours yet. One is added each hour.</p>';
+      return;
+    }
+    const said = [], happened = [], rows = [];
+    let known = 0, right = 0;
+    for (const p of points) {
+      const at = new Date(p.bar_time);
+      const label = at.toLocaleString([], { weekday: "short", hour: "numeric" });
+      const predicted = p.regime || "missing";
+      const outcome = p.outcome || "pending";
+      const miss = p.regime && p.outcome && p.regime !== p.outcome;
+      if (p.regime && p.outcome) { known += 1; if (!miss) right += 1; }
+      said.push(cell(predicted, p.regime ? `${label}: said ${NAMES[p.regime]}` : `${label}: no forecast`, false));
+      happened.push(cell(outcome, p.outcome ? `${label}: ${NAMES[p.outcome]}` : `${label}: not known yet`, miss));
+      rows.push(`<tr><td>${label}</td><td>${p.regime ? NAMES[p.regime] : "none"}</td><td>${p.outcome ? NAMES[p.outcome] : "not known yet"}</td></tr>`);
+    }
+    const tape = document.createElement("div");
+    tape.className = "tape";
+    tape.setAttribute("aria-hidden", "true");
+    const name = (text) => { const n = document.createElement("div"); n.className = "track-name"; n.textContent = text; return n; };
+    const track = (cells) => { const t = document.createElement("div"); t.className = "track"; t.append(...cells); return t; };
+    // One tick slot per hour, labelled where the local hour is a multiple of 6,
+    // so each label sits on the hour it names.
+    const ticks = document.createElement("div");
+    ticks.className = "track ticks";
+    for (const p of points) {
+      const at = new Date(p.bar_time);
+      const t = document.createElement("span");
+      if (at.getHours() % 6 === 0) t.textContent = hourLabel(at);
+      if (at.getHours() % 12 !== 0) t.classList.add("minor");
+      ticks.append(t);
+    }
+    tape.append(name("Said"), track(said), name("Happened"), track(happened), ticks);
+
+    const score = document.createElement("p");
+    score.className = "score";
+    score.textContent = known
+      ? `Right on ${right} of the ${known} hours checked so far.`
+      : "Nothing to check yet: each answer takes 6 hours to play out.";
+
+    const key = document.createElement("ul");
+    key.className = "key";
+    key.innerHTML = `
+      <li><span class="cell" data-regime="bullish"></span>Bullish</li>
+      <li><span class="cell" data-regime="flat"></span>Flat</li>
+      <li><span class="cell" data-regime="bearish"></span>Bearish</li>
+      <li><span class="cell miss" data-regime="flat"></span>Called wrong</li>
+      <li><span class="cell" data-regime="pending"></span>Not known yet</li>`;
+
+    const table = document.createElement("table");
+    table.className = "visually-hidden";
+    table.innerHTML = `<caption>Forecasts and outcomes, oldest first</caption><tr><th>Hour</th><th>Said</th><th>Happened</th></tr>${rows.join("")}`;
+    root.replaceChildren(tape, score, key, table);
+  }
+
+  async function refresh() {
+    const [health, predict, history, followed] = await Promise.all([
+      getJSON("/health"),
+      getJSON("/predict", { method: "POST" }),
+      getJSON("/predictions?hours=48"),
+      getJSON("/follow"),
+    ]);
+    showForecast(predict, health);
+    showMeta(health);
+    showHistory(history);
+    showFollow(followed);
+  }
+
+  refresh();
+  setInterval(refresh, 60 * 1000);
+})();
+</script>
+</body>
+</html>
