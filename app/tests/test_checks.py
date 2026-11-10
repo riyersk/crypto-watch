@@ -161,7 +161,9 @@ def test_a_candidate_like_the_champion_passes():
     ],
 )
 def test_each_check_can_block(kwargs, failing):
-    result = checks.evaluate(records(12, **kwargs), hours=12, min_stat_hours=12)
+    # The KS case differs by about 0.67; an explicit limit keeps it about the
+    # check, not the default (identical tops elsewhere give KS 0).
+    result = checks.evaluate(records(12, **kwargs), hours=12, min_stat_hours=12, max_ks=0.5)
 
     assert result["status"] == "failed"
     assert [c["name"] for c in result["checks"] if not c["passed"]] == [failing]

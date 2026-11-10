@@ -81,7 +81,7 @@ ct-model moves staging ──► reload staging ──► health check on produc
    - no hour where the candidate failed to score
    - latency: the challenger's median at most 1.5 times the champion's, hour by hour (ignored when the challenger's median is under 20 ms), and within 200 ms unless the champion wasn't either (one scoring an hour can't estimate a p99; the p99 of real requests is the chaos suite's and the `HighLatencyP99` alert's job)
    - no regime predicted for more than 90% of hours
-   - for each regime, KS statistic against the champion's predictions below 0.5; skipped when there's no production model yet, and when validation's review already accepted the candidate's KS difference (`ks_test=accepted_after_review`: the plan step passes `--max-ks 1.01`, which no statistic exceeds)
+   - for each regime, KS statistic against the champion's predictions below 0.7 (looser than the offline 0.6: 24 to 72 hourly pairs are a smaller sample than a week, so equivalent models differ more by chance); skipped when there's no production model yet, and when validation's review already accepted the candidate's KS difference (`ks_test=accepted_after_review`: the plan step passes `--max-ks 1.01`, which no statistic exceeds)
 
    Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_max_ks`, `shadow_vs_production_version`. The records are then deleted.
 4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
@@ -102,7 +102,7 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | `SHADOW_HOURS` | 72 |
 | `SHADOW_P99_MS` (the shadow test's limit on the median; the name is kept so existing settings still apply), `HEALTH_P99_MS` | 200 |
 | `SHADOW_MAX_SHARE` | 0.9 |
-| `SHADOW_MAX_KS` | 0.5 |
+| `SHADOW_MAX_KS` | 0.7 |
 | `SHADOW_MIN_STAT_HOURS` | 24 |
 | `SHADOW_SHARE_MARGIN` | 0.1 |
 | `SHADOW_DISTURBED_FACTOR` | 3 |

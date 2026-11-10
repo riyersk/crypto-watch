@@ -35,8 +35,9 @@ DEFAULT_P99_MS = 200.0  # the latency SLO (docs/project_proposal.md)
 DEFAULT_MAX_MEMORY_MB = 600.0  # the container's limit is 768 MB
 DEFAULT_SHADOW_HOURS = 72
 DEFAULT_MAX_SHARE = 0.9
-# Looser than the offline KS gate (0.3): 72 hourly pairs are a much smaller sample.
-DEFAULT_MAX_KS = 0.5
+# Looser than the offline gate (0.6, measured training noise over a week of hours):
+# 24 to 72 hourly pairs are a smaller sample, so equivalent models differ more by chance.
+DEFAULT_MAX_KS = 0.7
 # The class-share and KS checks need this many hours to mean anything.
 DEFAULT_MIN_STAT_HOURS = 24
 # A candidate may be this much more one-sided than the champion.
