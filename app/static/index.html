@@ -91,6 +91,7 @@
   .total[data-sign="down"] { color: var(--down); }
   .notice { padding: 16px 18px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
   footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+  .nowrap { white-space: nowrap; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 520px) {
     main { padding-top: 32px; }
@@ -184,9 +185,14 @@
       return;
     }
     const f = result.body;
-    $("follow-title").textContent = f.available
-      ? `If you had followed Crypto Watch starting from ${when(f.start)}`
-      : "If you had followed Crypto Watch";
+    const title = $("follow-title");
+    title.textContent = "If you had followed Crypto Watch";
+    if (f.available) {
+      const date = document.createElement("span");
+      date.className = "nowrap";
+      date.textContent = when(f.start);
+      title.append(" starting from ", date);
+    }
     if (!f.available) {
       root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
       return;
