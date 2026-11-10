@@ -133,7 +133,7 @@ def log_training_run(
         for row in result.history:
             mlflow.log_metrics(
                 {"train_loss": row["train_loss"], "val_macro_f1": row["val_macro_f1"]},
-                step=int(row["epoch"]),
+                step=int(row.get("step", row["epoch"])),  # across the ensemble's members
             )
         mlflow.set_tags(
             {

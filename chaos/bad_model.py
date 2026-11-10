@@ -6,9 +6,9 @@ pipeline code. Two gates are checked, without moving any alias:
 
 1. The evaluation gate: trained normally (``log_training_run``), it must not
    be registered.
-2. The KS test against production: registered anyway (tagged ``chaos``), the
-   offline KS test (``model.validate.ks_test``, as ct-model runs it) must
-   find it too different. The forced version is deleted afterwards.
+2. Validation against production: registered anyway (tagged ``chaos``), the
+   offline KS test and its review (``model.validate.decide``, as ct-model runs
+   them) must reject it. The forced version is deleted afterwards.
 
 The third gate, the shadow test, judges a candidate already on staging; it
 isn't exercised here because a bad model never gets there.
@@ -25,6 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pandas as pd
 import torch
 from mlflow import MlflowClient
 
@@ -35,7 +36,7 @@ from model.dataset import load_raw_bars
 from model.labels import LabelConfig
 from model.lstm import LSTMConfig, RegimeLSTM
 from model.tracking import REGISTERED_MODEL, log_training_run
-from model.validate import DEFAULT_THRESHOLD, PRODUCTION, ks_test, load_version
+from model.validate import DEFAULT_THRESHOLD, PRODUCTION, REJECTED, decide, load_version
 
 SEED = 519
 
@@ -57,8 +58,17 @@ def untrained_fit(x_train, y_train, x_val, y_val, config):
 def bad_model(raw_root: Path):
     """The real training code with the training step replaced: (result, config, data)."""
     config = train.TrainConfig()
-    bars = load_raw_bars(raw_root)
-    data = {"source": "chaos", "first_bar": bars.index[0].isoformat()}
+    # A real data record, so validation's review can rebuild the test hours
+    # and judge the model on them (the chaos tag marks the run instead).
+    as_of = pd.Timestamp.now(tz="UTC").floor("s")
+    bars = load_raw_bars(raw_root, as_of=as_of)
+    data = {
+        "source": "raw_archive",
+        "raw_root": str(raw_root),
+        "as_of": as_of.isoformat(),
+        "first_bar": bars.index[0].isoformat(),
+        "last_bar": bars.index[-1].isoformat(),
+    }
     real_fit, train.fit = train.fit, untrained_fit
     try:
         result = train.train_model(bars, LabelConfig(), config)
@@ -109,14 +119,23 @@ def main(argv: list[str] | None = None) -> int:
                 candidate = load_version(client, version, Path(tmp) / "candidate")
                 serving = load_version(client, production, Path(tmp) / "production")
                 features = build_features(load_bars(args.raw_root))
-                results = ks_test(candidate, serving, features, hours=7 * 24)
-                worst = max(r.statistic for r in results)
+                status, results, reviewed = decide(
+                    candidate,
+                    serving,
+                    features,
+                    training_bars=lambda as_of: load_raw_bars(args.raw_root, as_of=as_of),
+                )
                 out["ks"] = {
                     "vs_production_version": production,
-                    "max_statistic": worst,
+                    "max_statistic": max(r.statistic for r in results),
                     "threshold": DEFAULT_THRESHOLD,
-                    "blocked": worst >= DEFAULT_THRESHOLD,
+                    "status": status,
+                    "blocked": status == REJECTED,
                     "per_regime": {r.regime: r.statistic for r in results},
+                    "review_failed": [c.name for c in reviewed.checks if not c.passed]
+                    if reviewed
+                    else [],
+                    "review_scores": reviewed.scores if reviewed else {},
                 }
         finally:
             client.delete_model_version(REGISTERED_MODEL, version)

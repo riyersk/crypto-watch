@@ -58,6 +58,19 @@ def test_the_shadow_window_is_evaluated_once_its_hours_have_passed(candidate):
     assert (due.action, due.version, due.production) == ("evaluate", "2", "1")
 
 
+def test_a_candidate_accepted_after_review_skips_the_shadow_ks_check(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+    due = CHECKED + pd.Timedelta(hours=72)
+
+    assert cd.plan(candidate, hours=72, at=due).skip_ks is False
+    tag(candidate, ks_test="accepted_after_review")
+    accepted = cd.plan(candidate, hours=72, at=due)
+
+    assert (accepted.action, accepted.skip_ks) == ("evaluate", True)
+    assert "accepted offline" in accepted.reason
+    assert "skip_ks=true" in accepted.outputs()
+
+
 def test_a_short_window_waits_for_the_hours_the_statistics_need(candidate):
     tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
 

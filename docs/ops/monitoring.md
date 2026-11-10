@@ -135,6 +135,7 @@ The live data isn't touched: the injection makes the detector more sensitive, wh
 | `OpsMemoryLow`, `OpsDiskLow` | The ops instance has under 10% memory or 15% disk free, for 10 minutes |
 | `FeatureDrift` | A feature has been over its drift threshold for 6 consecutive hours; starts retraining |
 | `DriftJobStale` | The input-drift job hasn't run in 3 hours |
+| `ProductionModelStale` | The production model was registered over 7 days ago: every retrain since was rejected, or retraining stopped. From the drift job's `crypto_watch_production_model_created_timestamp_seconds` ([retraining.md](retraining.md)) |
 
 CI checks the config and rules with `promtool` (same version as here) on every PR.
 

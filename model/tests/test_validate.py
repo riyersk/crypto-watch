@@ -1,3 +1,7 @@
+import tempfile
+from pathlib import Path
+
+import numpy as np
 import pytest
 from mlflow import MlflowClient
 
@@ -57,14 +61,75 @@ def test_similar_candidate_passes_and_moves_staging(registry, features):
     assert version_tags["ks_vs_production_version"] == "1"
 
 
-def test_failed_ks_test_leaves_aliases_alone(registry, features):
+def bars_as_of(_as_of):
+    return make_bars()
+
+
+def test_beyond_the_noise_without_its_training_data_is_rejected(registry, features):
     registry.set_registered_model_alias(NAME, "production", "1")
 
     result = validate.validate(registry, "2", features, hours=48, threshold=0.0)
 
-    assert result.status == "failed" and not result.promote
+    assert result.status == "rejected" and not result.promote
     assert aliases(registry) == {"production": "1"}
-    assert tags(registry, "2")["ks_test"] == "failed"
+    assert tags(registry, "2")["ks_test"] == "rejected"
+    assert "head_to_head" in tags(registry, "2")["review_failed"]
+
+
+def test_beyond_the_noise_but_as_good_is_accepted_after_review(registry, features, monkeypatch):
+    registry.set_registered_model_alias(NAME, "production", "1")
+    monkeypatch.setattr(validate, "MIN_REVIEW_HOURS", 10)  # the synthetic bars are short
+
+    # The same model twice: equal on the fresh hours, so only a threshold of 0
+    # sends it to review. Whether it beats persistence depends on the tiny
+    # model, so compare against what the review itself measured.
+    result = validate.validate(
+        registry, "2", features, hours=48, threshold=0.0, training_bars=bars_as_of
+    )
+
+    review = result.review
+    assert review is not None and review.hours >= validate.MIN_REVIEW_HOURS
+    assert review.scores["candidate"] == pytest.approx(review.scores["production"])
+    names = {c.name: c.passed for c in review.checks}
+    assert names["vs_production"] and names["training_data"]
+    expected = "accepted_after_review" if review.passed else "rejected"
+    assert result.status == expected
+    assert tags(registry, "2")["ks_test"] == expected
+    assert float(tags(registry, "2")["review_candidate_macro_f1"]) == pytest.approx(
+        review.scores["candidate"], abs=1e-4
+    )
+    if review.passed:
+        assert aliases(registry) == {"production": "1", "staging": "2"}
+
+
+def test_share_check():
+    one_regime = np.tile([0.1, 0.1, 0.8], (100, 1))
+    mixed = np.vstack([np.tile([0.8, 0.1, 0.1], (50, 1)), np.tile([0.1, 0.1, 0.8], (50, 1))])
+
+    assert not validate.share_check(one_regime, mixed).passed
+    assert validate.share_check(one_regime, one_regime).passed  # production does the same
+    assert validate.share_check(mixed, one_regime).passed
+
+
+def test_data_check():
+    def artifact(train):
+        return {"metrics": {"samples": {"train": train}}}
+
+    assert validate.data_check(artifact(960), artifact(1000)).passed
+    assert not validate.data_check(artifact(900), artifact(1000)).passed
+    assert not validate.data_check({}, artifact(1000)).passed
+
+
+def test_fresh_hours_start_after_productions_test_split_begins(registry):
+    with tempfile.TemporaryDirectory() as tmp:
+        candidate = validate.load_version(registry, "2", Path(tmp) / "c")
+        production = validate.load_version(registry, "1", Path(tmp) / "p")
+        everything, _, _, _ = validate.fresh_hours(candidate, production, make_bars())
+        start = everything[len(everything) // 2]
+        production.artifact["metrics"]["test_period"] = [str(start), str(everything[-1])]
+        later, truth, _, _ = validate.fresh_hours(candidate, production, make_bars())
+
+    assert later[0] >= start and len(later) == len(truth) < len(everything)
 
 
 def test_ks_test_needs_scorable_hours(registry, features):
@@ -77,11 +142,13 @@ def test_ks_test_needs_scorable_hours(registry, features):
 def test_summary_explains_each_outcome(registry, features):
     skipped = validate.validate(registry, "1", features, hours=48)
     registry.set_registered_model_alias(NAME, "production", "1")
-    failed = validate.validate(registry, "2", features, hours=48, threshold=0.0)
+    rejected = validate.validate(registry, "2", features, hours=48, threshold=0.0)
 
     assert "skipped" in validate.summary(skipped)
-    text = validate.summary(failed)
-    assert "**Blocked.**" in text and "| bullish |" in text
+    text = validate.summary(rejected)
+    assert "**Rejected.**" in text and "| bullish |" in text
+    assert "| head_to_head | **fail** |" in text
+    assert "p-value" in text and "| p-value |" not in text
 
 
 def test_main_reads_the_archive_and_exits_by_outcome(registry, tmp_path, capsys):
@@ -92,4 +159,6 @@ def test_main_reads_the_archive_and_exits_by_outcome(registry, tmp_path, capsys)
 
     assert validate.main([*args, "--summary", str(summary_file)]) == 0
     assert "**Passed.**" in summary_file.read_text()
-    assert validate.main([*args, "--threshold", "0"]) == 1
+    # Beyond the noise, and the review can't pass: a margin of -1 asks for a
+    # macro-F1 a whole point above production's.
+    assert validate.main([*args, "--threshold", "0", "--f1-margin", "-1"]) == 1

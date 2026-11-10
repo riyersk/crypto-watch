@@ -54,6 +54,9 @@ class Reference:
     as_of: pd.Timestamp
     first_bar: pd.Timestamp | None = None
     last_bar: pd.Timestamp | None = None
+    # When the production version was registered: a model that stays in
+    # production for long means every retrain since has been rejected.
+    created: pd.Timestamp | None = None
 
 
 @dataclass
@@ -99,8 +102,13 @@ def production_reference(client: RegistryClient, name: str = REGISTERED_MODEL) -
     as_of = stamp("data.as_of")
     if as_of is None:
         as_of = pd.Timestamp(int(run["info"]["start_time"]), unit="ms", tz="UTC")
+    created = version.get("creation_timestamp")
     return Reference(
-        f"{name}/{version['version']}", as_of, stamp("data.first_bar"), stamp("data.last_bar")
+        f"{name}/{version['version']}",
+        as_of,
+        stamp("data.first_bar"),
+        stamp("data.last_bar"),
+        pd.Timestamp(int(created), unit="ms", tz="UTC") if created is not None else None,
     )
 
 
@@ -204,6 +212,11 @@ def write_metrics(drift: Drift, path: Path, now: pd.Timestamp) -> None:
         "The production model whose training data is the reference (value always 1).",
         ("registry_version",),
     ).labels(drift.reference.registry_version).set(1)
+    if drift.reference.created is not None:
+        gauge(
+            "crypto_watch_production_model_created_timestamp_seconds",
+            "When the production model version was registered (Unix time).",
+        ).set(drift.reference.created.timestamp())
     gauge(
         "crypto_watch_drift_last_run_timestamp_seconds", "When this job last ran (Unix time)."
     ).set(now.timestamp())
