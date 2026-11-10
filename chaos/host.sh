@@ -204,15 +204,26 @@ while True:
     sudo -u nobody dd if=/dev/zero of="$FILL_FILE.rest" bs=1M status=none 2>/dev/null || true
     sudo -u nobody dd if=/dev/zero of="$FILL_FILE.rest" bs=4K oflag=append conv=notrunc \
       status=none 2>/dev/null || true
+    # Keep it full until restore: anything that frees space meanwhile (Docker
+    # removing a container's layers, a log being deleted) would otherwise
+    # let the model download succeed. Same 4 KB appends, every 100 ms.
+    sudo systemctl stop chaos-fill.service 2>/dev/null || true
+    sudo systemd-run --unit chaos-fill --collect --quiet -p User=nobody \
+      sh -c "while :; do dd if=/dev/zero of='$FILL_FILE.rest' bs=4K oflag=append conv=notrunc status=none 2>/dev/null; sleep 0.1; done"
     left_kb=$(sudo -u nobody df --output=avail / | tail -1)
     df -h / >&2
     [ "$left_kb" -lt 64 ] || { echo "Still ${left_kb} KB free after filling" >&2; exit 4; }
+    ;;
+  free-kb)
+    # What non-root users can still write on /, in KB.
+    sudo -u nobody df --output=avail / | tail -1 | tr -d ' '
     ;;
   restore)
     # Every step is attempted whatever happened before it; restore fails only
     # if something it attempted is still in place afterwards.
     set +e
     sudo systemctl stop chaos-stress.service 2>/dev/null
+    sudo systemctl stop chaos-fill.service 2>/dev/null
     unblock_all
     dev=$(egress_if)
     sudo tc qdisc del dev "$dev" root 2>/dev/null
@@ -226,6 +237,7 @@ while True:
     done
     left=""
     systemctl is-active --quiet chaos-stress.service && left+=" stress-ng"
+    systemctl is-active --quiet chaos-fill.service && left+=" disk-filler"
     sudo iptables -S DOCKER-USER 2>/dev/null | grep -q -- "$CHAOS_TAG" && left+=" iptables"
     sudo iptables -S OUTPUT 2>/dev/null | grep -q -- "$CHAOS_TAG" && left+=" iptables(OUTPUT)"
     sudo tc qdisc show dev "$dev" | grep -q netem && left+=" netem"

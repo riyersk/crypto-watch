@@ -36,7 +36,7 @@ Faults injected into **staging** under load, each judged against the SLOs. Produ
 | 8 | `network` | 2 s of added latency to the ops instance (`tc netem`), then 20% packet loss, each for 45 s of load | availability and p99 hold (see below) |
 | 9 | `broken-release` | Deploy an image that isn't the API (`busybox`) to staging with the real playbook | the deploy fails its checks, the live slot never changes, availability holds; the live image is then deployed again to restore the standby slot |
 | 10 | `bad-model` | Train with the training step replaced by an untrained model (random weights), through the real pipeline code | the evaluation gate refuses to register it; registered anyway (tagged `chaos`), the offline KS test against production blocks it; no alias moves; the forced version is deleted |
-| 11 | `disk-full` | Delete the live model's cached copy, fill the disk, `POST /reload` | `/reload` refuses (422) because the model can't be written, serving goes on; with space again, `/reload` works within 30 s |
+| 11 | `disk-full` | Delete the live model's cached copy, fill the disk and keep it full until restore, `POST /reload` | `/reload` refuses (422) because the model can't be written, serving goes on; with space again, `/reload` works within 30 s |
 | | `breaking-point` | No fault: load in steps (5, 10, 20, 40, 80, 160 `/predict` per second, 45 s each) until a step misses the SLO | reports the highest rate one t3.small serves within the SLO |
 
 | Group | Scenarios | When |
