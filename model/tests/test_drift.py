@@ -104,7 +104,7 @@ class Registry:
 
     def alias_version(self, ref):
         assert (ref.name, ref.alias) == ("crypto-watch-regime", "production")
-        return {"version": "3", "run_id": "run3"}
+        return {"version": "3", "run_id": "run3", "creation_timestamp": "1762000000000"}
 
     def run(self, run_id):
         assert run_id == "run3"
@@ -127,6 +127,7 @@ def test_reference_comes_from_the_production_runs_lineage():
     assert ref.as_of == pd.Timestamp("2026-11-01T00:00Z")
     assert ref.first_bar == pd.Timestamp("2026-08-01T00:00Z")
     assert ref.last_bar == pd.Timestamp("2026-10-31T23:00Z")
+    assert ref.created == pd.Timestamp(1_762_000_000_000, unit="ms", tz="UTC")
 
 
 def test_a_run_trained_from_a_file_uses_its_start_time():
@@ -196,6 +197,25 @@ def test_metrics_file_for_node_exporter(reference, tmp_path):
     assert samples[("crypto_watch_feature_drift_hours", "macd")] == 1
     assert samples[("crypto_watch_drift_required_hours", None)] == 6
     assert samples[("crypto_watch_drift_last_run_timestamp_seconds", None)] == NOW.timestamp()
+    assert ("crypto_watch_production_model_created_timestamp_seconds", None) not in samples
+
+
+def test_metrics_include_when_the_production_model_was_registered(reference, tmp_path):
+    created = drift.Reference(REF.registry_version, REF.as_of, created=pd.Timestamp("2026-11-02Z"))
+    result, _ = drift.measure(reference, live(), THRESHOLDS, {}, created)
+    path = tmp_path / "drift.prom"
+
+    drift.write_metrics(result, path, NOW)
+
+    samples = {
+        s.name: s.value
+        for family in text_string_to_metric_families(path.read_text())
+        for s in family.samples
+    }
+    assert (
+        samples["crypto_watch_production_model_created_timestamp_seconds"]
+        == pd.Timestamp("2026-11-02Z").timestamp()
+    )
 
 
 def test_main_counts_hours_across_runs(reference, tmp_path, monkeypatch, capsys):
