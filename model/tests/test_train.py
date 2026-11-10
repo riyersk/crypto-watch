@@ -8,11 +8,14 @@ import torch
 from features.build import FEATURE_COLUMNS
 from model import train
 from model.labels import LabelConfig
-from model.lstm import LSTMConfig, RegimeLSTM
+from model.lstm import RegimeEnsemble, load_model
 from model.sequences import Standardizer
 
 # Small and fast: a few epochs on synthetic data, checking the mechanics, not accuracy.
-FAST = train.TrainConfig(seq_len=12, hidden_size=4, max_epochs=2, patience=1, batch_size=32)
+# Two members, so everything that trains also goes through the ensemble.
+FAST = train.TrainConfig(
+    seq_len=12, hidden_size=4, max_epochs=2, patience=1, batch_size=32, ensemble=2
+)
 
 
 def make_bars(n: int = 600, seed: int = 0) -> pd.DataFrame:
@@ -48,6 +51,17 @@ def test_training_is_reproducible_with_a_fixed_seed():
     assert first.metrics == second.metrics
 
 
+def test_each_member_trains_with_its_own_seed():
+    result = train.train_model(make_bars(), LabelConfig(), FAST)
+    members = result.model.members
+
+    assert result.metrics["members"] == 2
+    assert {row["member"] for row in result.history} == {0, 1}
+    assert [row["step"] for row in result.history] == list(range(1, len(result.history) + 1))
+    first, second = (torch.cat([p.flatten() for p in m.parameters()]) for m in members)
+    assert not torch.equal(first, second)
+
+
 def test_too_little_data_raises():
     with pytest.raises(ValueError, match="Not enough data"):
         train.train_model(make_bars(n=180), LabelConfig(), FAST)
@@ -61,8 +75,9 @@ def test_saved_artifact_reloads_and_reproduces_predictions(tmp_path):
 
     assert artifact["feature_columns"] == FEATURE_COLUMNS
     assert (tmp_path / "metrics.json").exists()
-    reloaded = RegimeLSTM(LSTMConfig(**artifact["lstm_config"]))
-    reloaded.load_state_dict(artifact["state_dict"])
+    assert artifact["ensemble_size"] == FAST.ensemble
+    reloaded = load_model(artifact)
+    assert isinstance(reloaded, RegimeEnsemble) and reloaded.size == FAST.ensemble
     scaler = Standardizer.from_dict(artifact["scaler"])
     x = scaler.transform(np.random.default_rng(1).normal(size=(5, FAST.seq_len, 7)))
     assert train.predict(reloaded, x).tolist() == train.predict(result.model, x).tolist()

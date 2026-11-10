@@ -1,10 +1,14 @@
 import numpy as np
 import pytest
+import torch
 
 from app.predictor import Predictor
 from app.tests.conftest import FIXTURE_SEQ_LEN
 from features.build import FEATURE_COLUMNS
-from model.labels import REGIMES
+from model.labels import REGIMES, LabelConfig
+from model.lstm import LSTMConfig, RegimeEnsemble, RegimeLSTM
+from model.sequences import Standardizer
+from model.train import TrainConfig, TrainResult, save_artifact
 
 
 def window(rows: int = FIXTURE_SEQ_LEN) -> np.ndarray:
@@ -60,3 +64,27 @@ def test_batch_rejects_wrong_shape(model_artifact):
 def test_single_prediction_rejects_non_2d_input(model_artifact):
     with pytest.raises(ValueError, match="2-D window"):
         Predictor.load(model_artifact).predict_proba(np.zeros(3))
+
+
+def test_an_ensemble_artifact_predicts_its_members_average(tmp_path):
+    n_features = len(FEATURE_COLUMNS)
+    members = []
+    for seed in (1, 2):
+        torch.manual_seed(seed)
+        members.append(RegimeLSTM(LSTMConfig(n_features=n_features, hidden_size=4)).eval())
+    result = TrainResult(
+        model=RegimeEnsemble.of(members),
+        scaler=Standardizer(mean=(0.0,) * n_features, std=(1.0,) * n_features),
+        metrics={},
+    )
+    path = save_artifact(
+        result, LabelConfig(), TrainConfig(seq_len=FIXTURE_SEQ_LEN, hidden_size=4), tmp_path
+    )
+    window = np.random.default_rng(0).normal(size=(FIXTURE_SEQ_LEN, n_features))
+
+    predicted = Predictor.load(path).predict_proba(window)
+
+    with torch.no_grad():
+        x = torch.from_numpy(window[np.newaxis].astype(np.float32))
+        expected = torch.stack([torch.softmax(m(x), dim=1) for m in members]).mean(dim=0)[0]
+    assert list(predicted.values()) == pytest.approx(expected.tolist(), abs=1e-6)

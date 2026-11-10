@@ -4,16 +4,18 @@
 trained on the same data with the same code still differ, from the random
 seed alone: initial weights, batch order, and which epoch early stopping
 keeps. This measures that floor. It trains the model several times on exactly
-the same data (one ``--as-of``), changing only the seed, then for every pair:
+the same data (one ``--as-of``), changing only the seeds (each model's members
+get their own, never shared with another model), then for every pair:
 
 - the KS statistic per regime, on the same recent hours ``model.validate``
   scores (the last week before ``as_of``)
-- the difference in test macro-F1 (every seed has the same test split)
+- the difference in test macro-F1 (every model has the same test split)
 
 The results set the gate's KS threshold and the macro-F1 margin of its
 head-to-head review, as recorded in docs/ops/retraining.md:
 
-    uv run python -m model.ks_noise --as-of 2026-11-10T02:00Z --output monitoring/ks_noise.json
+    uv run python -m model.ks_noise --as-of 2026-11-10T02:00Z --models 6 \\
+        --output monitoring/ks_noise.json
 
 Measure again when the model, the features or the amount of data change
 substantially.
@@ -41,7 +43,8 @@ from model.labels import REGIMES, LabelConfig
 from model.train import TrainConfig, save_artifact, train_model
 from model.validate import DEFAULT_HOURS, shared_windows
 
-DEFAULT_SEEDS = 8
+DEFAULT_MODELS = 6
+SEED_SPACING = 1000  # model k's members use seeds k * 1000 + 0, 1, ...
 KS_MARGIN = 0.05  # added to the largest equivalent pair, then rounded up to a multiple of it
 
 
@@ -65,7 +68,7 @@ def measure(
     config: TrainConfig | None = None,
     label_config: LabelConfig | None = None,
 ) -> dict:
-    """Train once per seed on ``bars`` and compare every pair of the resulting models."""
+    """Train one model per first seed on ``bars`` and compare every pair of them."""
     config = config or TrainConfig()
     label_config = label_config or LabelConfig()
     features = build_features(bars)
@@ -77,7 +80,7 @@ def measure(
             path = save_artifact(result, label_config, seeded, Path(tmp) / str(seed))
             runs.append((seed, result, Predictor.load(path)))
             print(
-                f"seed {seed}: test macro-F1 {result.metrics['model']['macro_f1']:.4f}, "
+                f"model {seed}: test macro-F1 {result.metrics['model']['macro_f1']:.4f}, "
                 f"{result.metrics['epochs_trained']} epochs",
                 file=sys.stderr,
             )
@@ -110,6 +113,7 @@ def measure(
         "samples": runs[0][1].metrics["samples"],
         "test_period": runs[0][1].metrics["test_period"],
         "device": config.device,
+        "members": config.ensemble,
         "torch": torch.__version__,
         "platform": platform.platform(),
         "test_macro_f1": {str(seed): value for seed, value in f1.items()},
@@ -132,7 +136,7 @@ def measure(
 
 def report(result: dict) -> str:
     lines = [
-        f"{len(result['seeds'])} seeds, as of {result['as_of']}, "
+        f"{len(result['seeds'])} models of {result['members']} members, as of {result['as_of']}, "
         f"{result['hours_scored']} hours scored, {len(result['pairs'])} pairs",
         "",
         f"{'':22}{'median':>8}{'p95':>8}{'max':>8}",
@@ -156,19 +160,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--raw-root", type=Path, default=DEFAULT_RAW_ROOT)
     parser.add_argument("--coin", default="bitcoin")
     parser.add_argument("--as-of", type=utc_timestamp, help="default: now")
-    parser.add_argument("--seeds", type=int, default=DEFAULT_SEEDS, help="how many models")
+    parser.add_argument("--models", type=int, default=DEFAULT_MODELS, help="how many models")
+    parser.add_argument(
+        "--ensemble", type=int, default=TrainConfig().ensemble, help="members per model"
+    )
     parser.add_argument("--hours", type=int, default=DEFAULT_HOURS)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--output", type=Path, help="write the full result here (JSON)")
     args = parser.parse_args(argv)
-    if args.seeds < 2:
-        parser.error("--seeds must be at least 2")
+    if args.models < 2:
+        parser.error("--models must be at least 2")
+    if args.ensemble >= SEED_SPACING:
+        parser.error(f"--ensemble must be below {SEED_SPACING}")
 
     as_of = (args.as_of or pd.Timestamp.now(tz="UTC")).floor("s")
     bars = load_raw_bars(args.raw_root, args.coin, as_of)
-    result = measure(
-        bars, list(range(1, args.seeds + 1)), args.hours, TrainConfig(device=args.device)
-    )
+    seeds = [k * SEED_SPACING for k in range(1, args.models + 1)]
+    config = TrainConfig(device=args.device, ensemble=args.ensemble)
+    result = measure(bars, seeds, args.hours, config)
     result["as_of"] = as_of.isoformat()
     print(report(result))
     if args.output:

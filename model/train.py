@@ -12,7 +12,7 @@ import copy
 import json
 import os
 import random
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,7 @@ from features.build import FEATURE_COLUMNS
 from model.dataset import add_data_arguments, load_training_data, make_dataset
 from model.evaluate import always_flat, evaluate, persistence
 from model.labels import REGIMES, LabelConfig
-from model.lstm import LSTMConfig, RegimeLSTM
+from model.lstm import LSTMConfig, RegimeEnsemble, RegimeLSTM
 from model.sequences import Standardizer, make_windows, time_split
 
 DEFAULT_OUTPUT_DIR = Path("artifacts")
@@ -43,13 +43,14 @@ class TrainConfig:
     batch_size: int = 64
     max_epochs: int = 100
     patience: int = 10  # stop after this many epochs without a better validation macro-F1
-    seed: int = 42
+    seed: int = 42  # the first member's; member i uses seed + i
     device: str = "cpu"  # "cuda" on the GPU runner; the returned model is always on CPU
+    ensemble: int = 5  # members trained with consecutive seeds, their probabilities averaged
 
 
 @dataclass
 class TrainResult:
-    model: RegimeLSTM
+    model: RegimeEnsemble
     scaler: Standardizer
     metrics: dict[str, Any]
     history: list[dict[str, float]] = field(default_factory=list)
@@ -67,7 +68,7 @@ def class_weights(y: np.ndarray, n_classes: int = N_CLASSES) -> np.ndarray:
     return len(y) / (n_classes * np.maximum(counts, 1))
 
 
-def predict(model: RegimeLSTM, x: np.ndarray) -> np.ndarray:
+def predict(model: torch.nn.Module, x: np.ndarray) -> np.ndarray:
     model.eval()
     device = next(model.parameters()).device
     with torch.no_grad():
@@ -137,10 +138,14 @@ def train_model(
     label_config: LabelConfig | None = None,
     config: TrainConfig | None = None,
 ) -> TrainResult:
-    """Build windows, split by time, scale, train and evaluate on the test split."""
+    """Build windows, split by time, scale, train each member and evaluate on the test split.
+
+    Each member trains like a single model (its own seed and early stopping);
+    the ensemble averages their probabilities, and all metrics are the
+    ensemble's.
+    """
     label_config = label_config or LabelConfig()
     config = config or TrainConfig()
-    set_seed(config.seed)
 
     features, labels = make_dataset(bars, label_config)
     x, y, times = make_windows(features, labels, config.seq_len)
@@ -150,7 +155,16 @@ def train_model(
 
     scaler = Standardizer.fit(x[train])
     x = scaler.transform(x)
-    model, history = fit(x[train], y[train], x[val], y[val], config)
+    members, history = [], []
+    for i in range(config.ensemble):
+        member_config = replace(config, seed=config.seed + i)
+        set_seed(member_config.seed)
+        member, rows = fit(x[train], y[train], x[val], y[val], member_config)
+        members.append(member)
+        history += [
+            {"member": i, "step": len(history) + n + 1, **row} for n, row in enumerate(rows)
+        ]
+    model = RegimeEnsemble.of(members).eval()
 
     h = label_config.horizon_bars
     past_returns = (bars.price / bars.price.shift(h) - 1).reindex(times[test])
@@ -161,8 +175,9 @@ def train_model(
             "always_flat": evaluate(y_test, always_flat(len(y_test))),
             "persistence": evaluate(y_test, persistence(past_returns, label_config.threshold)),
         },
-        "best_val_macro_f1": max(row["val_macro_f1"] for row in history),
-        "epochs_trained": len(history),
+        "best_val_macro_f1": evaluate(y[val], predict(model, x[val]))["macro_f1"],
+        "epochs_trained": len(history),  # summed over the members
+        "members": config.ensemble,
         "samples": {"train": len(train), "val": len(val), "test": len(test)},
         "test_period": [str(times[test][0]), str(times[test][-1])],
     }
@@ -184,10 +199,13 @@ def save_artifact(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / "model.pt"
+    # Only ensembles record a size; artifacts without one hold a single LSTM.
+    ensemble = {"ensemble_size": result.model.size} if hasattr(result.model, "size") else {}
     torch.save(
         {
             "state_dict": result.model.state_dict(),
             "lstm_config": result.model.config.to_dict(),
+            **ensemble,
             "train_config": asdict(config),
             "label_config": asdict(label_config),
             "feature_columns": list(FEATURE_COLUMNS),
@@ -208,7 +226,8 @@ def summary(metrics: dict[str, Any]) -> str:
     rows = {"lstm": metrics["model"], **metrics["baselines"]}
     lines = [
         f"Test period {metrics['test_period'][0]} to {metrics['test_period'][1]}, "
-        f"samples {metrics['samples']}, epochs {metrics['epochs_trained']}",
+        f"samples {metrics['samples']}, {metrics.get('members', 1)} members, "
+        f"epochs {metrics['epochs_trained']}",
         "",
         f"{'':14}{'macro-F1':>9}{'accuracy':>10}"
         + "".join(f"{name + ' P/R':>16}" for name in REGIMES),
@@ -235,6 +254,12 @@ def main(argv: list[str] | None = None) -> TrainResult:
     parser.add_argument("--max-epochs", type=int, default=defaults.max_epochs)
     parser.add_argument("--seed", type=int, default=defaults.seed)
     parser.add_argument(
+        "--ensemble",
+        type=int,
+        default=defaults.ensemble,
+        help="members to train and average (1 for a single model)",
+    )
+    parser.add_argument(
         "--device",
         choices=["cpu", "cuda"],
         default=defaults.device,
@@ -256,6 +281,7 @@ def main(argv: list[str] | None = None) -> TrainResult:
         max_epochs=args.max_epochs,
         seed=args.seed,
         device=args.device,
+        ensemble=args.ensemble,
     )
     if config.device == "cuda" and not torch.cuda.is_available():
         parser.error("--device cuda, but PyTorch sees no GPU (is the CUDA build installed?)")

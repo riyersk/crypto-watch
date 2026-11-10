@@ -25,6 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pandas as pd
 import torch
 from mlflow import MlflowClient
 
@@ -57,8 +58,17 @@ def untrained_fit(x_train, y_train, x_val, y_val, config):
 def bad_model(raw_root: Path):
     """The real training code with the training step replaced: (result, config, data)."""
     config = train.TrainConfig()
-    bars = load_raw_bars(raw_root)
-    data = {"source": "chaos", "first_bar": bars.index[0].isoformat()}
+    # A real data record, so validation's review can rebuild the test hours
+    # and judge the model on them (the chaos tag marks the run instead).
+    as_of = pd.Timestamp.now(tz="UTC").floor("s")
+    bars = load_raw_bars(raw_root, as_of=as_of)
+    data = {
+        "source": "raw_archive",
+        "raw_root": str(raw_root),
+        "as_of": as_of.isoformat(),
+        "first_bar": bars.index[0].isoformat(),
+        "last_bar": bars.index[-1].isoformat(),
+    }
     real_fit, train.fit = train.fit, untrained_fit
     try:
         result = train.train_model(bars, LabelConfig(), config)

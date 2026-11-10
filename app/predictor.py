@@ -5,9 +5,10 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from torch import nn
 
 from model.labels import REGIMES
-from model.lstm import LSTMConfig, RegimeLSTM
+from model.lstm import load_model
 from model.sequences import Standardizer
 
 
@@ -21,7 +22,7 @@ class Predictor:
 
     def __init__(
         self,
-        model: RegimeLSTM,
+        model: nn.Module,
         scaler: Standardizer,
         feature_columns: list[str],
         seq_len: int,
@@ -36,10 +37,8 @@ class Predictor:
     @classmethod
     def load(cls, path: Path) -> "Predictor":
         artifact = torch.load(path, weights_only=True)
-        model = RegimeLSTM(LSTMConfig(**artifact["lstm_config"]))
-        model.load_state_dict(artifact["state_dict"])
         return cls(
-            model=model,
+            model=load_model(artifact),
             scaler=Standardizer.from_dict(artifact["scaler"]),
             feature_columns=list(artifact["feature_columns"]),
             seq_len=int(artifact["train_config"]["seq_len"]),
