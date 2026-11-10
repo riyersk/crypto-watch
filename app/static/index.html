@@ -58,7 +58,7 @@
   .claim { margin: 0 0 12px; font-size: 21px; line-height: 1.4; max-width: 34em; }
 
   .meta { margin: 0; color: var(--muted); font-size: 15px; }
-  .meanings { border-collapse: collapse; margin-top: 4px; }
+  .meanings { border-collapse: collapse; margin-top: 20px; }
   .meanings th { text-align: left; font-weight: 600; padding: 10px 24px 10px 0; white-space: nowrap; vertical-align: top; }
   .meanings th .cell { display: inline-block; width: 12px; height: 12px; margin-right: 10px; vertical-align: -1px; }
   .meanings td { padding: 10px 0; color: var(--ink); }
@@ -89,9 +89,7 @@
   .total { margin: 4px 0 4px; font-size: clamp(48px, 13vw, 72px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; }
   .total[data-sign="up"] { color: var(--up); }
   .total[data-sign="down"] { color: var(--down); }
-  .since { margin: 8px 0 0; }
   .notice { padding: 16px 18px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
-  .explain p { max-width: 36em; }
   footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 520px) {
@@ -115,22 +113,19 @@
     <h2 id="history-title">The last 48 hours</h2>
     <p class="lede">Top: what Crypto Watch said each hour. Bottom: what happened.</p>
     <div id="history"></div>
+    <table class="meanings" aria-label="What the answers mean">
+      <tr><th scope="row"><span class="cell" data-regime="bullish"></span>Bullish</th><td>The price ends the next 6 hours more than 1% higher.</td></tr>
+      <tr><th scope="row"><span class="cell" data-regime="flat"></span>Flat</th><td>The price ends the next 6 hours within 1% of where it is.</td></tr>
+      <tr><th scope="row"><span class="cell" data-regime="bearish"></span>Bearish</th><td>The price ends the next 6 hours more than 1% lower.</td></tr>
+    </table>
   </section>
 
   <section aria-labelledby="follow-title">
     <h2 id="follow-title">If you had followed Crypto Watch</h2>
     <div id="follow"></div>
-  </section>
-
-  <section aria-labelledby="explain-title">
-    <h2 id="explain-title">What the answers mean</h2>
-    <table class="meanings">
-      <tr><th scope="row"><span class="cell" data-regime="bullish"></span>Bullish</th><td>The price ends the next 6 hours more than 1% higher.</td></tr>
-      <tr><th scope="row"><span class="cell" data-regime="flat"></span>Flat</th><td>The price ends the next 6 hours within 1% of where it is.</td></tr>
-      <tr><th scope="row"><span class="cell" data-regime="bearish"></span>Bearish</th><td>The price ends the next 6 hours more than 1% lower.</td></tr>
-    </table>
     <p class="fine">Not financial advice.</p>
   </section>
+
 
   <footer>
     <a href="/docs">API</a>
@@ -142,6 +137,7 @@
   const NAMES = { bullish: "Bullish", bearish: "Bearish", flat: "Flat" };
   const $ = (id) => document.getElementById(id);
   const time = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const timeZoned = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
   const hourLabel = (d) => d.toLocaleTimeString([], { hour: "numeric" });
 
   async function getJSON(url, options) {
@@ -172,7 +168,7 @@
     const end = new Date(start.getTime() + 6 * 3600 * 1000);
     regime.dataset.regime = p.regime;
     regime.textContent = NAMES[p.regime];
-    claim.textContent = `From ${time(start)} to ${time(end)}, your time.`;
+    claim.textContent = `From ${time(start)} to ${timeZoned(end)}.`;
   }
 
   function showMeta(health) {
@@ -182,23 +178,25 @@
 
   function showFollow(result) {
     const root = $("follow");
+    const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", timeZoneName: "short" });
     if (!result.ok) {
       root.innerHTML = '<p class="notice">The total couldn\'t be loaded. This page tries again every minute.</p>';
       return;
     }
     const f = result.body;
+    $("follow-title").textContent = f.available
+      ? `If you had followed Crypto Watch since ${when(f.start)}`
+      : "If you had followed Crypto Watch";
     if (!f.available) {
       root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
       return;
     }
-    const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric" });
     const x = f.change;
     const sign = x >= 0.0005 ? "up" : x <= -0.0005 ? "down" : "none";
     const total = `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`;
     const fee = `${+(f.fee * 100).toFixed(2)}%`;
     root.innerHTML = `
       <p class="total" data-sign="${sign}">${total}</p>
-      <p class="since">From ${when(f.start)} to ${when(f.through)}, your time.</p>
       <p class="fine">Start in cash. At the start and every 6 hours after, check Crypto Watch: buy Bitcoin if it says Bullish, sell if it says Bearish, and do nothing if it says Flat. Each trade costs a ${fee} fee. Past results don't predict future ones.</p>`;
   }
 
