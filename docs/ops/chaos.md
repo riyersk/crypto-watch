@@ -44,7 +44,7 @@ Faults injected into **staging** under load, each judged against the SLOs. Produ
 | `release` | 1, 5, 6, 2, 3, 4, 8, 9, 11 | every release and hotfix push (`cd-code.yml`), after staging is deployed; about 20 minutes; staging serves throughout |
 | `weekly` | all of `release`, then 10, the breaking point and 7 | Sunday 08:17 UTC, from a timer on the CI runner ([ci-runner.md](ci-runner.md#scheduled-workflows)); the reboot takes staging down for minutes, so it's never in the release gate |
 
-A failure fails the run; for the release gate that's `main`'s required `chaos-suite` check, so the release doesn't reach production. The release gate and the weekly run also open an issue (label `area: chaos`) with the results table.
+A failure fails the run; for the release gate that's `main`'s required `chaos-suite` check, so the release doesn't reach production. The release gate and the weekly run also open an issue (label `area: chaos`) with the results table. When a later run on the same branch passes every scenario that failed in such an issue, it closes the issue with a link to the passing run (`chaos/close_issues.py`). An issue whose failed scenarios that run didn't include stays open: a run of one scenario can't vouch for another.
 
 **What to expect, and why:**
 
