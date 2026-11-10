@@ -39,7 +39,8 @@ def test_train_model_reports_model_and_baseline_metrics():
     assert set(metrics["baselines"]) == {"always_flat", "persistence"}
     for scores in (metrics["model"], *metrics["baselines"].values()):
         assert 0.0 <= scores["macro_f1"] <= 1.0
-    assert 1 <= metrics["epochs_trained"] <= FAST.max_epochs
+    # Summed over the members.
+    assert FAST.ensemble <= metrics["epochs_trained"] <= FAST.max_epochs * FAST.ensemble
     assert min(metrics["samples"].values()) > 0
     assert len(result.history) == metrics["epochs_trained"]
 

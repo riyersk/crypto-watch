@@ -201,7 +201,8 @@ def test_metrics_file_for_node_exporter(reference, tmp_path):
 
 
 def test_metrics_include_when_the_production_model_was_registered(reference, tmp_path):
-    created = drift.Reference(REF.registry_version, REF.as_of, created=pd.Timestamp("2026-11-02Z"))
+    registered = pd.Timestamp("2026-11-02T00:00Z")
+    created = drift.Reference(REF.registry_version, REF.as_of, created=registered)
     result, _ = drift.measure(reference, live(), THRESHOLDS, {}, created)
     path = tmp_path / "drift.prom"
 
@@ -214,7 +215,7 @@ def test_metrics_include_when_the_production_model_was_registered(reference, tmp
     }
     assert (
         samples["crypto_watch_production_model_created_timestamp_seconds"]
-        == pd.Timestamp("2026-11-02Z").timestamp()
+        == registered.timestamp()
     )
 
 
