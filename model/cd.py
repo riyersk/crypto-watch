@@ -1,6 +1,7 @@
 """MLflow side of the model pipeline (cd-model.yml): what to do next, and recording results.
 
     python -m model.cd next                          # action=..., version=..., production=...
+    python -m model.cd needs-check                   # needed=true|false, version=...
     python -m model.cd record-check --version 7 --result health.json
     python -m model.cd record-shadow --version 7 --result shadow.json
     python -m model.cd record-promotion --version 7 --previous 3 --outcome promoted
@@ -140,6 +141,30 @@ def check_table(checks: list[dict]) -> list[str]:
     return lines
 
 
+def needs_check(client: MlflowClient) -> tuple[bool, str | None, str]:
+    """Whether staging's version still needs its staging check: (needed, version, reason).
+
+    ct-model succeeds without moving staging when its new version is queued
+    behind a candidate mid shadow test (model.validate). Checking that
+    candidate again would restart its shadow window, so only a version
+    without a check result needs one.
+    """
+    aliases = client.get_registered_model(REGISTERED_MODEL).aliases
+    version = aliases.get(STAGING)
+    if version is None:
+        return False, None, "No version has the staging alias."
+    if version == aliases.get(PRODUCTION):
+        return False, version, f"Version {version} is already in production."
+    tags = client.get_model_version(REGISTERED_MODEL, version).tags
+    if "staging_check" in tags:
+        reason = (
+            f"Version {version} already had its staging check ({tags['staging_check']}); "
+            "staging didn't move, so it isn't checked again."
+        )
+        return False, version, reason
+    return True, version, f"Checking version {version}."
+
+
 def record_check(client: MlflowClient, version: str, result: dict) -> str:
     """Tag the staging health check's result; returns the summary."""
     status = result.get("status", "failed")
@@ -247,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
         "--min-stat-hours", type=int, default=0, help="hours the statistical checks need"
     )
     next_cmd.add_argument("--output", type=Path, help="append key=value lines here")
+    needs_cmd = commands.add_parser("needs-check", help="does staging's version need its check?")
+    needs_cmd.add_argument("--output", type=Path, help="append key=value lines here")
     for name in ("record-check", "record-shadow"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--version", required=True)
@@ -279,6 +306,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(result.outputs(), end="")
         summary = f"## Model pipeline\n\n{result.reason}\n"
+    elif args.command == "needs-check":
+        needed, version, reason = needs_check(client)
+        lines = f"needed={str(needed).lower()}\nversion={version or ''}\n"
+        if args.output:
+            with args.output.open("a") as out:
+                out.write(lines)
+        else:
+            print(lines, end="")
+        summary = f"## Staging check\n\n{reason}\n"
     elif args.command in ("record-check", "record-shadow"):
         checked = load_result(args.result)
         record = record_check if args.command == "record-check" else record_shadow
