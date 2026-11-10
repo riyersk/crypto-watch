@@ -650,12 +650,14 @@ def scenario_disk_full(staging: Staging, args, out: Path) -> Result:
     probe = Probe(staging.base_url)
     probe.start()
     staging.run("drop-cache")  # the next reload has to download and write it
-    staging.run("fill-disk")
+    staging.run("fill-disk")  # and keeps it full until restore
+    free_kb = int(staging.run("free-kb").strip())
     status, body, _ = staging.reload()
+    result.measured["free_kb_at_reload"] = free_kb
     result.check(
         "rejected",
         status == 422 and "still serving" in body.get("detail", ""),
-        f"/reload {status}: {body.get('detail', body)}",
+        f"/reload {status} with {free_kb} KB free: {body.get('detail', body)}",
     )
     result.check(
         "still serving",

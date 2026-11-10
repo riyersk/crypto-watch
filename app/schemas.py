@@ -78,3 +78,43 @@ class PredictResponse(BaseModel):
             "for the hours after it. Null when the window was posted."
         ),
     )
+
+
+class PredictionPoint(BaseModel):
+    bar_time: datetime = Field(description="The hour the prediction was made at (close time).")
+    regime: Literal["bearish", "flat", "bullish"] | None = Field(
+        default=None, description="The most likely regime for the 6 hours after it."
+    )
+    probabilities: dict[str, float] | None = None
+    model_registry_version: str | None = None
+    outcome: Literal["bearish", "flat", "bullish"] | None = Field(
+        default=None,
+        description="What actually happened in those 6 hours, once known (null until then).",
+    )
+    outcome_return: float | None = Field(
+        default=None, description="The actual 6-hour return behind the outcome."
+    )
+    error: str | None = Field(default=None, description="Why the model couldn't predict.")
+
+
+class PredictionsResponse(BaseModel):
+    available: bool = Field(
+        description="Whether this service logs its predictions (production does; staging doesn't)."
+    )
+    hours: int
+    predictions: list[PredictionPoint] = Field(default_factory=list, description="Oldest first.")
+
+
+class FollowResponse(BaseModel):
+    available: bool = Field(
+        description="False where predictions aren't logged, or before the first total."
+    )
+    start: datetime | None = Field(default=None, description="The first production prediction.")
+    through: datetime | None = Field(default=None, description="The newest hour included.")
+    change: float | None = Field(
+        default=None, description="Return of following Crypto Watch since start (0.01 = +1%)."
+    )
+    holding: bool | None = Field(default=None, description="In Bitcoin (true) or cash.")
+    checks: int | None = None
+    trades: int | None = None
+    fee: float | None = Field(default=None, description="Charged on each trade (0.001 = 0.1%).")

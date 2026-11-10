@@ -21,11 +21,12 @@ from typing import Annotated
 
 import numpy as np
 import pandas as pd
-from fastapi import Body, FastAPI, Header, HTTPException, Request, Response
+import redis
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
-from app import commit, release
+from app import commit, follow, release
 from app.live import (
     Freshness,
     LiveFeaturesError,
@@ -33,6 +34,7 @@ from app.live import (
     coin_from_env,
     max_age_from_env,
     model_input,
+    outcomes,
     refresh_from_env,
     store_from_env,
 )
@@ -43,16 +45,22 @@ from app.predictor import Predictor
 from app.registry import MODEL_URI_ENV, RegistryClient
 from app.schemas import (
     FeatureFreshness,
+    FollowResponse,
     HealthResponse,
     ModelInfo,
+    PredictionPoint,
+    PredictionsResponse,
     PredictRequest,
     PredictResponse,
     ReloadResponse,
 )
 from app.shadow import ShadowLoop, ShadowRecorder, ShadowStore, interval_from_env
 from feature_store.online import RedisOnlineStore
+from model.labels import REGIMES, LabelConfig, regime_from_return
 
 logger = logging.getLogger(__name__)
+
+PAGE = Path(__file__).parent / "static" / "index.html"
 
 MODEL_PATH_ENV = "MODEL_PATH"
 DEFAULT_MODEL_PATH = Path("artifacts/model.pt")
@@ -87,6 +95,11 @@ async def validation_error_response(_: Request, exc: RequestValidationError) -> 
     """
     detail = [{"type": e["type"], "loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": detail})
+
+
+def regime_name(ret: float, threshold: float) -> str:
+    """The regime a 6-hour return falls in, with the training labels' thresholds."""
+    return REGIMES[int(regime_from_return(pd.Series([ret]), threshold).iloc[0])]
 
 
 def utc_now() -> pd.Timestamp:
@@ -317,6 +330,64 @@ def create_app(
             previous_model_version=previous,
             champion=model_info(application.state.champion),
             champion_error=champion_error,
+        )
+
+    @application.get("/", include_in_schema=False)
+    def page() -> HTMLResponse:
+        """The prediction page: the current regime and recent predictions (app/static)."""
+        return HTMLResponse(PAGE.read_text())
+
+    @application.get("/predictions", response_model=PredictionsResponse)
+    def predictions(
+        hours: Annotated[int, Query(ge=1, le=336, description="How far back")] = 48,
+    ) -> PredictionsResponse:
+        """Logged predictions for the last ``hours``, with what happened where it's known."""
+        recorder = application.state.prediction_log
+        if recorder is None:
+            return PredictionsResponse(available=False, hours=hours)
+        records = recorder.log.read(
+            application.state.coin, since=clock() - pd.Timedelta(hours=hours)
+        )
+        actual = outcomes(freshness().window)
+        threshold = LabelConfig().threshold
+        points = []
+        for record in records:
+            probabilities = record.score.probabilities
+            ret = actual.get(record.bar_time)
+            points.append(
+                PredictionPoint(
+                    bar_time=record.bar_time,
+                    regime=max(probabilities, key=probabilities.get) if probabilities else None,
+                    probabilities=probabilities,
+                    model_registry_version=record.score.registry_version,
+                    outcome=None if ret is None else regime_name(ret, threshold),
+                    outcome_return=ret,
+                    error=record.score.error,
+                )
+            )
+        return PredictionsResponse(available=True, hours=hours, predictions=points)
+
+    @application.get("/follow", response_model=FollowResponse)
+    def follow_total() -> FollowResponse:
+        """The running return of following Crypto Watch since the first production prediction."""
+        recorder = application.state.prediction_log
+        if recorder is None:
+            return FollowResponse(available=False)
+        try:
+            state = follow.read(recorder.log.client, application.state.coin)
+        except redis.RedisError as err:
+            raise HTTPException(503, "The online store can't be reached") from err
+        if state is None:
+            return FollowResponse(available=False)
+        return FollowResponse(
+            available=True,
+            start=state.start,
+            through=state.through,
+            change=state.change,
+            holding=state.holding,
+            checks=state.checks,
+            trades=state.trades,
+            fee=state.fee,
         )
 
     @application.get("/metrics", include_in_schema=False)
