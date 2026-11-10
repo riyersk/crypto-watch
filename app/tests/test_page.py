@@ -21,7 +21,7 @@ def test_the_page_is_served_at_the_root():
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "What crypto-watch expects Bitcoin to do over the next 6 hours" in response.text
+    assert "What Crypto Watch expects Bitcoin to do over the next 6 hours" in response.text
     assert 'id="history"' in response.text
 
 
