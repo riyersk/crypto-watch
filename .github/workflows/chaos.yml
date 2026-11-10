@@ -9,7 +9,8 @@ name: chaos
 #            bad model; started by a timer on the CI runner (docs/ops/ci-runner.md)
 #   by hand  gh workflow run chaos.yml --field scenarios="kill-live oom"
 #
-# A failure blocks the release and, with open_issue, opens an issue with the results.
+# A failure blocks the release and, with open_issue, opens an issue with the results;
+# a later passing run on the same branch closes it (chaos/close_issues.py).
 
 on:
   workflow_call:
@@ -45,7 +46,7 @@ concurrency:
 permissions:
   contents: read
   packages: read   # broken-release redeploys the live image from GHCR
-  issues: write    # a failure opens an issue
+  issues: write    # a failure opens an issue; a pass closes the ones it fixed
 
 jobs:
   chaos:
@@ -108,6 +109,17 @@ jobs:
             --body "$summary
 
           Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Close issues this run shows fixed
+        # Only issues from the same branch, and only if every scenario that
+        # failed there passed here.
+        if: success() && inputs.open_issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -m chaos.close_issues --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          "$RUNNER_TEMP"/chaos/*/summary.md
 
       - name: Remove the deploy key
         if: always()
