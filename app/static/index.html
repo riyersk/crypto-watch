@@ -122,7 +122,7 @@
   </section>
 
   <section aria-labelledby="follow-title">
-    <h2 id="follow-title">If you had followed Crypto Watch</h2>
+    <h2 id="follow-title">Total return if you had followed Crypto Watch</h2>
     <div id="follow"></div>
     <p class="fine">This is a DevOps project and does not constitute financial advice.</p>
   </section>
@@ -186,11 +186,11 @@
     }
     const f = result.body;
     const title = $("follow-title");
-    title.textContent = "If you had followed Crypto Watch";
+    title.textContent = "Total return if you had followed Crypto Watch";
     if (f.available) {
       const date = document.createElement("span");
       date.className = "nowrap";
-      date.textContent = when(f.start);
+      date.textContent = `${when(f.start)}:`;
       title.append(" starting from ", date);
     }
     if (!f.available) {
