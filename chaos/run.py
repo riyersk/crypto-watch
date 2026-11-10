@@ -695,11 +695,13 @@ def scenario_bad_model(staging: Staging, args, out: Path) -> Result:
     if "skipped" in ks:
         result.check("KS test", True, f"skipped: {ks['skipped']}")
     else:
+        failed = ", ".join(ks.get("review_failed", [])) or "none"
         result.check(
-            "KS test",
+            "validation",
             ks["blocked"],
             f"max KS {ks['max_statistic']:.3f} vs version {ks['vs_production_version']} "
-            f"(blocks at {ks['threshold']})",
+            f"(noise up to {ks['threshold']}); {ks.get('status', '?')}, "
+            f"review checks failed: {failed}",
         )
     result.check(
         "aliases unchanged",
