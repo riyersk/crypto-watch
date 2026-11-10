@@ -67,7 +67,7 @@ Hourly prices come from the raw archive. The result is one Redis key, `crypto-wa
 - whether it's in Bitcoin
 - the number of checks and trades
 
-The API serves it at `/follow`, on production only.
+The API serves it at `/follow`, on production only. The page shows only the number and its start, so the rule and the fee are documented here and in the README. It's an illustration, not a trading strategy: past results don't predict future ones.
 
 Each run continues from the stored total, so the log's 14-day retention doesn't matter while the job runs. Checking every 6 hours gives each call the 6 hours it's about. Running hourly gives the same total as one run over everything, and a test checks that.
 

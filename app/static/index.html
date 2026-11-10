@@ -123,7 +123,7 @@
   <section aria-labelledby="follow-title">
     <h2 id="follow-title">If you had followed Crypto Watch</h2>
     <div id="follow"></div>
-    <p class="fine">Not financial advice.</p>
+    <p class="fine">This is a DevOps project and does not constitute financial advice.</p>
   </section>
 
 
@@ -185,7 +185,7 @@
     }
     const f = result.body;
     $("follow-title").textContent = f.available
-      ? `If you had followed Crypto Watch since ${when(f.start)}`
+      ? `If you had followed Crypto Watch starting from ${when(f.start)}`
       : "If you had followed Crypto Watch";
     if (!f.available) {
       root.innerHTML = '<p class="notice">This server doesn\'t keep a history of its forecasts. The production service does.</p>';
@@ -194,10 +194,8 @@
     const x = f.change;
     const sign = x >= 0.0005 ? "up" : x <= -0.0005 ? "down" : "none";
     const total = `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`;
-    const fee = `${+(f.fee * 100).toFixed(2)}%`;
     root.innerHTML = `
-      <p class="total" data-sign="${sign}">${total}</p>
-      <p class="fine">Start in cash. At the start and every 6 hours after, check Crypto Watch: buy Bitcoin if it says Bullish, sell if it says Bearish, and do nothing if it says Flat. Each trade costs a ${fee} fee. Past results don't predict future ones.</p>`;
+      <p class="total" data-sign="${sign}">${total}</p>`;
   }
 
   function cell(regime, title, miss) {
