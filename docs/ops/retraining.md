@@ -140,7 +140,7 @@ The hourly run checks the window against the time of the staging check, so a sho
 
 A version that failed or passed its shadow test is decided: its tags record the result, and the shadow test won't record it again. To run it through again (after changing the checks, say):
 
-1. **Forget its results in MLflow** (from your Mac, with the tunnel and `pipeline` login from the next section): `uv run python -m model.cd reset --version 7`. It removes only the pipeline's tags (`staging_check*`, `shadow_*`, `promotion*`).
+1. **Forget its results in MLflow** (from your Mac, with the tunnel and `pipeline` login from the next section): `uv run python -m model.cd reset --version 7`. It removes only the pipeline's tags (`staging_check*`, `shadow_*`, `promotion*`, `withdrawn`).
 2. **Let the shadow test record it again**, on the ops instance:
 
    ```bash
@@ -151,6 +151,22 @@ A version that failed or passed its shadow test is decided: its tags record the 
    ```
 
 3. **Start it again**: `gh workflow run cd-model.yml --field action=check-staging`. The window starts from this staging check.
+
+### Withdrawing a candidate
+
+A candidate on staging blocks later retrains until it's decided: they're queued behind it ([one candidate at a time](#one-candidate-at-a-time)). To give up on it instead (it was trained before a change you want in production, say), withdraw it, from your Mac with the tunnel and `pipeline` login from the next section:
+
+```bash
+uv run python -m model.cd withdraw --version 7
+```
+
+It refuses unless staging points to that version and it isn't production. It tags the version `withdrawn=<time>` and points `staging` back at production's version. With staging equal to production there's no undecided candidate, so:
+
+- the hourly run does nothing
+- staging keeps serving the withdrawn version until the next reload
+- the next version that passes validation becomes the candidate, and `cd-model` checks it as usual
+
+To get there sooner, run `gh workflow run ct-model.yml --field device=cpu` (five members train in about a minute and a half on CPU). `model.cd reset` removes the `withdrawn` tag along with the pipeline's other tags.
 
 ### Promoting or rolling back by hand
 
