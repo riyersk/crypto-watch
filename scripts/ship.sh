@@ -77,8 +77,15 @@ fi
 number=$(gh pr view "$SHIP_URL" --json number -q .number)
 
 step checks "waiting for the required checks on #$number"
+# gh exits non-zero both while checks are pending and before any exist, so
+# read its output rather than its exit status (pipefail would hide a grep).
+checks_started() {
+  case "$(gh pr checks "$number" 2>&1 || true)" in
+    *"no checks reported"*) return 1 ;;
+  esac
+}
 waited=0
-while gh pr checks "$number" 2>&1 | grep -q "no checks reported"; do
+until checks_started; do
   [ "$waited" -lt "$CHECKS_APPEAR_SECONDS" ] || die "no checks started on #$number within ${CHECKS_APPEAR_SECONDS}s"
   sleep 10
   waited=$((waited + 10))
