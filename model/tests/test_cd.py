@@ -137,6 +137,7 @@ def test_a_decided_shadow_test_is_tagged(candidate):
         "champion": "crypto-watch-regime/1",
         "median_ms": 3.2,
         "max_share": 0.5,
+        "agreement": 0.96,
         "max_ks": 0.1,
         "checks": [],
     }
@@ -147,6 +148,7 @@ def test_a_decided_shadow_test_is_tagged(candidate):
     assert recorded["shadow_test"] == "passed"
     assert recorded["shadow_hours"] == "72"
     assert recorded["shadow_max_ks"] == "0.1"
+    assert recorded["shadow_agreement"] == "0.96"
     assert recorded["shadow_vs_production_version"] == "crypto-watch-regime/1"
 
 
@@ -189,6 +191,35 @@ def test_nothing_to_check_without_a_candidate(registry):  # noqa: F811
     assert cd.needs_check(registry)[0] is False
 
 
+def test_withdrawing_points_staging_back_at_production(candidate):
+    summary = cd.withdraw(candidate, "2", at="2026-11-10T04:00:00+00:00")
+
+    assert candidate.get_registered_model(NAME).aliases == {"staging": "1", "production": "1"}
+    assert tags(candidate, "2")["withdrawn"] == "2026-11-10T04:00:00+00:00"
+    assert "next version that passes validation" in summary
+    assert cd.plan(candidate).action == "none"  # staging is production
+
+
+@pytest.mark.parametrize(
+    ("staging", "message"), [("1", "in production"), (None, "staging is version None")]
+)
+def test_withdrawing_only_takes_the_candidate_on_staging(candidate, staging, message):
+    if staging is None:
+        candidate.delete_registered_model_alias(NAME, "staging")
+    else:
+        candidate.set_registered_model_alias(NAME, "staging", staging)
+
+    with pytest.raises(ValueError, match=message):
+        cd.withdraw(candidate, staging or "2")
+    assert "withdrawn" not in tags(candidate, "2")
+
+
+def test_withdrawing_a_version_not_on_staging_changes_nothing(candidate):
+    with pytest.raises(ValueError, match="not 1"):
+        cd.withdraw(candidate, "1")
+    assert candidate.get_registered_model(NAME).aliases["staging"] == "2"
+
+
 def test_main_needs_the_mlflow_address(monkeypatch, capsys):
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
 
@@ -221,13 +252,21 @@ def test_reset_forgets_only_the_pipelines_tags(candidate):
         shadow_test="failed",
         shadow_max_ks="1.0",
         promotion="rolled_back",
+        withdrawn="2026-11-10T04:00:00+00:00",
         ks_test="passed",
     )
 
     removed = cd.reset(candidate, "2")
 
     assert removed == sorted(
-        ["promotion", "shadow_max_ks", "shadow_test", "staging_check", "staging_check_at"]
+        [
+            "promotion",
+            "shadow_max_ks",
+            "shadow_test",
+            "staging_check",
+            "staging_check_at",
+            "withdrawn",
+        ]
     )
     remaining = tags(candidate, "2")
     assert remaining["ks_test"] == "passed"

@@ -6,6 +6,7 @@
     python -m model.cd record-shadow --version 7 --result shadow.json
     python -m model.cd record-promotion --version 7 --previous 3 --outcome promoted
     python -m model.cd reset --version 7             # test a version again
+    python -m model.cd withdraw --version 7          # give up on the candidate on staging
 
 Every result is a tag on the model version, plus Markdown for the job summary
 (``--summary``, default stdout). The checks themselves run on the hosts
@@ -16,6 +17,7 @@ The candidate's progress, as tags on its version:
     staging_check   passed | failed      health check after it reached staging
     shadow_test     passed | failed      shadow window evaluated
     promotion       promoted | rolled_back | rollback_failed
+    withdrawn       <time>                given up by hand (model.cd withdraw)
 """
 
 import argparse
@@ -205,7 +207,7 @@ def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
         "shadow_left_out_hours": str(result.get("left_out", 0)),
         "shadow_vs_production_version": str(result.get("champion") or ""),
     }
-    for key in ("median_ms", "slowest_ms", "latency_ratio", "max_share", "max_ks"):
+    for key in ("median_ms", "slowest_ms", "latency_ratio", "max_share", "agreement", "max_ks"):
         if key in result:
             tags[f"shadow_{key}"] = str(result[key])
     set_tags(client, version, tags)
@@ -244,7 +246,7 @@ def record_promotion(
     return "\n".join(lines) + "\n"
 
 
-PIPELINE_TAGS = ("staging_check", "shadow_", "promotion")
+PIPELINE_TAGS = ("staging_check", "shadow_", "promotion", "withdrawn")
 
 
 def reset(client: MlflowClient, version: str) -> list[str]:
@@ -260,6 +262,33 @@ def reset(client: MlflowClient, version: str) -> list[str]:
     for key in removed:
         client.delete_model_version_tag(REGISTERED_MODEL, version, key)
     return removed
+
+
+def withdraw(client: MlflowClient, version: str, at: str | None = None) -> str:
+    """Give up on the candidate on staging, so the next retrain takes its place.
+
+    A candidate on staging that isn't decided yet makes later retrains queue
+    behind it (model.validate). Withdrawing tags it ``withdrawn`` and points
+    staging back at production: with staging = production there's no
+    undecided candidate, and the hourly run does nothing until the next
+    version passes validation. Returns the summary.
+    """
+    aliases = client.get_registered_model(REGISTERED_MODEL).aliases
+    staging, production = aliases.get(STAGING), aliases.get(PRODUCTION)
+    if staging != version:
+        raise ValueError(f"staging is version {staging}, not {version}; nothing changed")
+    if production is None:
+        raise ValueError("no production version to point staging at; nothing changed")
+    if staging == production:
+        raise ValueError(f"version {version} is in production; nothing to withdraw")
+    client.set_model_version_tag(REGISTERED_MODEL, version, "withdrawn", at or now())
+    client.set_registered_model_alias(REGISTERED_MODEL, STAGING, production)
+    return (
+        f"## Withdrew version {version}\n\n`staging` now points to production's version "
+        f"**{production}**; the next version that passes validation becomes the candidate. "
+        "Staging keeps serving version "
+        f"{version} until then.\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -288,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
     promotion_cmd.add_argument("--detail", default="")
     reset_cmd = commands.add_parser("reset", help="forget a version's pipeline results")
     reset_cmd.add_argument("--version", required=True)
+    withdraw_cmd = commands.add_parser("withdraw", help="give up on the candidate on staging")
+    withdraw_cmd.add_argument("--version", required=True)
     args = parser.parse_args(argv)
 
     if not os.environ.get("MLFLOW_TRACKING_URI"):
@@ -322,6 +353,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.status_output:
             with args.status_output.open("a") as out:
                 out.write(f"status={checked['status']}\n")
+    elif args.command == "withdraw":
+        try:
+            summary = withdraw(client, args.version)
+        except ValueError as err:
+            print(f"Version {args.version}: {err}", file=sys.stderr)
+            return 1
     elif args.command == "reset":
         removed = reset(client, args.version)
         summary = f"Version {args.version}: removed {', '.join(removed) or 'no tags'}.\n"

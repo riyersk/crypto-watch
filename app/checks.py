@@ -35,8 +35,15 @@ DEFAULT_P99_MS = 200.0  # the latency SLO (docs/project_proposal.md)
 DEFAULT_MAX_MEMORY_MB = 600.0  # the container's limit is 768 MB
 DEFAULT_SHADOW_HOURS = 72
 DEFAULT_MAX_SHARE = 0.9
-# Looser than the offline gate (0.6, measured training noise over a week of hours):
-# 24 to 72 hourly pairs are a smaller sample, so equivalent models differ more by chance.
+# How the challenger's behaviour differs from the champion's (decision
+# agreement, per-regime KS) is reported, never judged: a better model is
+# supposed to differ, and live, without labelled outcomes, a difference can't be
+# called better or worse. Whether a different model is good enough is decided
+# offline, with labels (model.validate's review). See docs/ops/retraining.md,
+# "What the shadow test judges".
+#
+# Accepted and ignored: cd-model passes --max-ks, and images before this one
+# judged KS with it.
 DEFAULT_MAX_KS = 0.7
 # The class-share and KS checks need this many hours to mean anything.
 DEFAULT_MIN_STAT_HOURS = 24
@@ -200,9 +207,13 @@ def evaluate(
     host, announced or not, can't decide the test.
 
     Enough data means ``hours`` usable hours and at least ``min_stat_hours``:
-    the class-share and KS checks mean nothing on fewer (with 4 pairs a KS
-    statistic can only be 0, 0.25, 0.5, 0.75 or 1). Until then the result is
+    the class-share check means nothing on fewer. Until then the result is
     ``waiting``: nothing is decided, and the shadow test keeps recording.
+
+    Judged: errors, latency and class share, the things live conditions can
+    show that offline checks can't. Reported only: how often the challenger
+    picks the champion's regime, and the per-regime KS statistic between their
+    probabilities. ``max_ks`` is accepted for older callers and ignored.
     """
     needed = max(hours, min_stat_hours)
     disturbed = disturbed_hours(records, disturbed_factor)
@@ -255,7 +266,7 @@ def evaluate(
 
     if len(scored) < min_stat_hours:  # only when hours failed, which already fails the test
         skipped = f"skipped: only {len(scored)} hours scored (needs {min_stat_hours})"
-        checks += [Check("class_share", True, skipped), Check("ks", True, skipped)]
+        checks.append(Check("class_share", True, skipped))
         return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
     paired = [r for r in scored if r.champion.probabilities is not None]
@@ -276,26 +287,36 @@ def evaluate(
     checks.append(Check("class_share", passed, detail))
     result["max_share"] = round(shares[top], 4)
 
-    if len(paired) < min_stat_hours:
-        checks.append(Check("ks", True, f"skipped: {len(paired)} hours with champion predictions"))
-    else:
-        statistics = {
-            regime: ks_statistic(
-                np.array([r.challenger.probabilities[regime] for r in paired]),
-                np.array([r.champion.probabilities[regime] for r in paired]),
-            )
-            for regime in REGIMES
-        }
-        worst = max(statistics, key=statistics.get)
-        detail = ", ".join(f"{r} {s:.3f}" for r, s in statistics.items())
-        checks.append(
-            Check(
-                "ks",
-                statistics[worst] < max_ks,
-                f"{detail} over {len(paired)} paired hours (limit {max_ks:g})",
-            )
+    if not paired:
+        return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
+
+    # Reported, not judged (see DEFAULT_MAX_KS): a better model is supposed to
+    # differ, and the probability shape also differs between model types (an
+    # ensemble's averages are smoother than one model's) even when every
+    # decision is the same.
+
+    def top_regime(probabilities: dict[str, float]) -> str:
+        return max(probabilities, key=probabilities.get)
+
+    agreed = sum(
+        top_regime(r.challenger.probabilities) == top_regime(r.champion.probabilities)
+        for r in paired
+    )
+    agreement = agreed / len(paired)
+    result["agreement"] = round(agreement, 4)
+    detail = f"for information: same regime as the champion in {agreed} of {len(paired)} hours"
+    checks.append(Check("agreement", True, f"{detail} ({agreement:.0%})"))
+    statistics = {
+        regime: ks_statistic(
+            np.array([r.challenger.probabilities[regime] for r in paired]),
+            np.array([r.champion.probabilities[regime] for r in paired]),
         )
-        result["max_ks"] = round(statistics[worst], 4)
+        for regime in REGIMES
+    }
+    worst = max(statistics, key=statistics.get)
+    detail = ", ".join(f"{r} {s:.3f}" for r, s in statistics.items())
+    checks.append(Check("ks", True, f"for information: {detail} over {len(paired)} paired hours"))
+    result["max_ks"] = round(statistics[worst], 4)
     return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
 
@@ -326,7 +347,9 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_cmd.add_argument("--hours", type=int, default=DEFAULT_SHADOW_HOURS)
     evaluate_cmd.add_argument("--max-p99-ms", type=float, default=DEFAULT_P99_MS)
     evaluate_cmd.add_argument("--max-share", type=float, default=DEFAULT_MAX_SHARE)
-    evaluate_cmd.add_argument("--max-ks", type=float, default=DEFAULT_MAX_KS)
+    evaluate_cmd.add_argument(
+        "--max-ks", type=float, default=DEFAULT_MAX_KS, help="ignored: KS is only reported"
+    )
     evaluate_cmd.add_argument("--min-stat-hours", type=int, default=DEFAULT_MIN_STAT_HOURS)
     evaluate_cmd.add_argument("--share-margin", type=float, default=DEFAULT_SHARE_MARGIN)
     evaluate_cmd.add_argument("--disturbed-factor", type=float, default=DEFAULT_DISTURBED_FACTOR)
