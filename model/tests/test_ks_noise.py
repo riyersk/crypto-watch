@@ -19,6 +19,7 @@ def test_every_pair_of_seeds_is_compared(measured):
         assert all(0.0 <= v <= 1.0 for v in pair["ks"].values())
         assert pair["max_ks"] == max(pair["ks"].values())
         assert pair["macro_f1_difference"] >= 0.0
+        assert 0.0 <= pair["agreement"] <= 1.0
     assert measured["hours_scored"] == 48
 
 
@@ -48,6 +49,24 @@ def test_suggestions_add_the_margin_and_round_up(measured):
     assert largest + ks_noise.KS_MARGIN <= suggested < largest + 2 * ks_noise.KS_MARGIN + 1e-9
     assert suggested == ks_noise.round_up(suggested, ks_noise.KS_MARGIN)
     assert measured["suggested"]["macro_f1_margin"] >= measured["macro_f1_difference"]["max"]
+
+
+def test_identical_models_always_agree():
+    same = ks_noise.measure(make_bars(), [7, 7], hours=48, config=FAST)
+
+    assert same["pairs"][0]["agreement"] == 1.0
+
+
+def test_min_agreement_allows_for_a_24_hour_sample():
+    # 0.9 less two standard errors of 24 hours (0.12): 0.78, rounded down to 0.75.
+    assert ks_noise.min_agreement(0.9, scored=168) == 0.75
+    assert ks_noise.min_agreement(0.5, scored=168) == 0.25
+    assert ks_noise.min_agreement(0.05, scored=168) == 0.0
+
+
+def test_perfect_agreement_still_leaves_room_for_chance():
+    # Never disagreeing in 168 hours bounds disagreement near 3/168, not at 0.
+    assert ks_noise.min_agreement(1.0, scored=168) == 0.9
 
 
 def test_round_up():

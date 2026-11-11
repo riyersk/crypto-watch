@@ -147,8 +147,10 @@ def test_a_candidate_like_the_champion_passes():
     assert result["status"] == "passed"
     assert result["champion"] == "crypto-watch-regime/3"
     assert result["max_ks"] == 0
+    assert result["agreement"] == 1.0
     assert result["first_hour"] == BAR.isoformat()
-    assert {c["name"] for c in result["checks"]} == {"errors", "latency", "class_share", "ks"}
+    names = {c["name"] for c in result["checks"]}
+    assert names == {"errors", "latency", "class_share", "agreement", "ks"}
 
 
 @pytest.mark.parametrize(
@@ -157,23 +159,54 @@ def test_a_candidate_like_the_champion_passes():
         ({"errors": 1}, "errors"),
         ({"latency": 500.0}, "latency"),
         ({"tops": ["flat"] * 12, "champion": False}, "class_share"),
-        ({"champion_tops": ["flat"] * 12}, "ks"),
+        ({"champion_tops": ["flat"] * 12}, "agreement"),  # agrees in 4 of 12 hours
     ],
 )
 def test_each_check_can_block(kwargs, failing):
-    # The KS case differs by about 0.67; an explicit limit keeps it about the
-    # check, not the default (identical tops elsewhere give KS 0).
-    result = checks.evaluate(records(12, **kwargs), hours=12, min_stat_hours=12, max_ks=0.5)
+    result = checks.evaluate(records(12, **kwargs), hours=12, min_stat_hours=12)
 
     assert result["status"] == "failed"
     assert [c["name"] for c in result["checks"] if not c["passed"]] == [failing]
 
 
-def test_without_a_champion_the_ks_check_is_skipped():
+def test_without_a_champion_agreement_is_skipped():
     result = checks.evaluate(records(12, champion=False), hours=12, min_stat_hours=12)
 
     assert result["status"] == "passed"
-    assert "skipped" in {c["name"]: c for c in result["checks"]}["ks"]["detail"]
+    assert "skipped" in {c["name"]: c for c in result["checks"]}["agreement"]["detail"]
+
+
+def test_same_decisions_pass_however_different_the_probabilities():
+    # Version 10 vs 3: an ensemble's smoother probabilities, the same regime every hour.
+    rng = np.random.default_rng(1)
+    shaped = []
+    for record in records(25, tops=["flat"] * 25):
+        sharp = probs("flat", 0.95)
+        smooth = {"bearish": 0.2 + 0.1 * rng.random(), "flat": 0.5, "bullish": 0.2}
+        shaped.append(
+            ShadowRecord(
+                record.bar_time,
+                record.recorded_at,
+                ModelScore(CHALLENGER, "sha256:c", smooth, 2.0),
+                ModelScore("crypto-watch-regime/3", "sha256:p", sharp, 2.0),
+            )
+        )
+
+    result = checks.evaluate(shaped, hours=25, min_stat_hours=24)
+
+    assert result["status"] == "passed"
+    assert result["agreement"] == 1.0
+    assert result["max_ks"] > 0.7  # would have failed the old KS check
+
+
+def test_an_accepted_difference_skips_agreement():
+    disagreeing = records(12, champion_tops=["flat"] * 12)
+
+    for kwargs in ({"skip_behaviour": True}, {"max_ks": 1.01}):  # cd-model's existing signal
+        result = checks.evaluate(disagreeing, hours=12, min_stat_hours=12, **kwargs)
+        agreement = {c["name"]: c for c in result["checks"]}["agreement"]
+        assert result["status"] == "passed", kwargs
+        assert agreement["detail"].startswith("not checked")
 
 
 def test_one_slow_hour_doesnt_fail_latency_but_a_slow_model_does():

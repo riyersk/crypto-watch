@@ -35,8 +35,15 @@ DEFAULT_P99_MS = 200.0  # the latency SLO (docs/project_proposal.md)
 DEFAULT_MAX_MEMORY_MB = 600.0  # the container's limit is 768 MB
 DEFAULT_SHADOW_HOURS = 72
 DEFAULT_MAX_SHARE = 0.9
-# Looser than the offline gate (0.6, measured training noise over a week of hours):
-# 24 to 72 hourly pairs are a smaller sample, so equivalent models differ more by chance.
+# Live, the shadow test judges behaviour: how often the challenger picks the
+# same regime as the champion. KS on the probabilities is only reported: an
+# ensemble's averaged probabilities are smoother than one model's, so it can
+# differ a lot in shape while deciding identically (version 10 vs 3: KS 0.84,
+# the same regime in all 25 hours). Measured with model.ks_noise; see
+# docs/ops/retraining.md.
+DEFAULT_MIN_AGREEMENT = 0.75
+# Kept for the command line: --max-ks above 1 is how cd-model says the offline
+# review already accepted the candidate's difference, which skips agreement.
 DEFAULT_MAX_KS = 0.7
 # The class-share and KS checks need this many hours to mean anything.
 DEFAULT_MIN_STAT_HOURS = 24
@@ -191,6 +198,8 @@ def evaluate(
     share_margin: float = DEFAULT_SHARE_MARGIN,
     disturbed_factor: float = DEFAULT_DISTURBED_FACTOR,
     latency_ratio: float = DEFAULT_LATENCY_RATIO,
+    min_agreement: float = DEFAULT_MIN_AGREEMENT,
+    skip_behaviour: bool = False,
 ) -> dict:
     """Judge a challenger's shadow records once there's enough data to decide.
 
@@ -200,10 +209,18 @@ def evaluate(
     host, announced or not, can't decide the test.
 
     Enough data means ``hours`` usable hours and at least ``min_stat_hours``:
-    the class-share and KS checks mean nothing on fewer (with 4 pairs a KS
-    statistic can only be 0, 0.25, 0.5, 0.75 or 1). Until then the result is
-    ``waiting``: nothing is decided, and the shadow test keeps recording.
+    the class-share and agreement checks mean nothing on fewer. Until then the
+    result is ``waiting``: nothing is decided, and the shadow test keeps
+    recording.
+
+    Behaviour is judged by decisions: the share of paired hours where the
+    challenger picks the champion's regime must be at least ``min_agreement``.
+    The per-regime KS statistic is reported but doesn't decide. With
+    ``skip_behaviour`` (or ``max_ks`` above 1, cd-model's way of saying the
+    same thing), the offline review already accepted the difference, so
+    agreement isn't checked either.
     """
+    skip_behaviour = skip_behaviour or max_ks > 1.0
     needed = max(hours, min_stat_hours)
     disturbed = disturbed_hours(records, disturbed_factor)
     records = [r for r in records if r.bar_time not in disturbed]
@@ -255,7 +272,7 @@ def evaluate(
 
     if len(scored) < min_stat_hours:  # only when hours failed, which already fails the test
         skipped = f"skipped: only {len(scored)} hours scored (needs {min_stat_hours})"
-        checks += [Check("class_share", True, skipped), Check("ks", True, skipped)]
+        checks += [Check("class_share", True, skipped), Check("agreement", True, skipped)]
         return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
     paired = [r for r in scored if r.champion.probabilities is not None]
@@ -277,25 +294,40 @@ def evaluate(
     result["max_share"] = round(shares[top], 4)
 
     if len(paired) < min_stat_hours:
-        checks.append(Check("ks", True, f"skipped: {len(paired)} hours with champion predictions"))
+        detail = f"skipped: {len(paired)} hours with champion predictions"
+        checks.append(Check("agreement", True, detail))
+        return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
+
+    def top_regime(probabilities: dict[str, float]) -> str:
+        return max(probabilities, key=probabilities.get)
+
+    agreed = sum(
+        top_regime(r.challenger.probabilities) == top_regime(r.champion.probabilities)
+        for r in paired
+    )
+    agreement = agreed / len(paired)
+    result["agreement"] = round(agreement, 4)
+    detail = f"same regime as the champion in {agreed} of {len(paired)} hours ({agreement:.0%})"
+    if skip_behaviour:
+        detail = f"not checked: the offline review accepted the difference; {detail}"
+        checks.append(Check("agreement", True, detail))
     else:
-        statistics = {
-            regime: ks_statistic(
-                np.array([r.challenger.probabilities[regime] for r in paired]),
-                np.array([r.champion.probabilities[regime] for r in paired]),
-            )
-            for regime in REGIMES
-        }
-        worst = max(statistics, key=statistics.get)
-        detail = ", ".join(f"{r} {s:.3f}" for r, s in statistics.items())
-        checks.append(
-            Check(
-                "ks",
-                statistics[worst] < max_ks,
-                f"{detail} over {len(paired)} paired hours (limit {max_ks:g})",
-            )
+        limit = f"{detail} (at least {min_agreement:.0%})"
+        checks.append(Check("agreement", agreement >= min_agreement, limit))
+
+    # Reported, not judged: probability shape differs between model types
+    # (an ensemble vs one model) even when decisions are the same.
+    statistics = {
+        regime: ks_statistic(
+            np.array([r.challenger.probabilities[regime] for r in paired]),
+            np.array([r.champion.probabilities[regime] for r in paired]),
         )
-        result["max_ks"] = round(statistics[worst], 4)
+        for regime in REGIMES
+    }
+    worst = max(statistics, key=statistics.get)
+    detail = ", ".join(f"{r} {s:.3f}" for r, s in statistics.items())
+    checks.append(Check("ks", True, f"for information: {detail} over {len(paired)} paired hours"))
+    result["max_ks"] = round(statistics[worst], 4)
     return {**result, "status": outcome(checks), "checks": [asdict(c) for c in checks]}
 
 
@@ -326,7 +358,18 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_cmd.add_argument("--hours", type=int, default=DEFAULT_SHADOW_HOURS)
     evaluate_cmd.add_argument("--max-p99-ms", type=float, default=DEFAULT_P99_MS)
     evaluate_cmd.add_argument("--max-share", type=float, default=DEFAULT_MAX_SHARE)
-    evaluate_cmd.add_argument("--max-ks", type=float, default=DEFAULT_MAX_KS)
+    evaluate_cmd.add_argument(
+        "--max-ks",
+        type=float,
+        default=DEFAULT_MAX_KS,
+        help="no longer judged; above 1 means --skip-behaviour (cd-model's existing signal)",
+    )
+    evaluate_cmd.add_argument("--min-agreement", type=float, default=DEFAULT_MIN_AGREEMENT)
+    evaluate_cmd.add_argument(
+        "--skip-behaviour",
+        action="store_true",
+        help="the offline review accepted the difference: don't check agreement",
+    )
     evaluate_cmd.add_argument("--min-stat-hours", type=int, default=DEFAULT_MIN_STAT_HOURS)
     evaluate_cmd.add_argument("--share-margin", type=float, default=DEFAULT_SHARE_MARGIN)
     evaluate_cmd.add_argument("--disturbed-factor", type=float, default=DEFAULT_DISTURBED_FACTOR)
@@ -375,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
             args.share_margin,
             args.disturbed_factor,
             args.latency_ratio,
+            args.min_agreement,
+            args.skip_behaviour,
         )
         print(json.dumps({"challenger": args.challenger, **result}))
         return 0

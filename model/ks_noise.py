@@ -10,9 +10,11 @@ get their own, never shared with another model), then for every pair:
 - the KS statistic per regime, on the same recent hours ``model.validate``
   scores (the last week before ``as_of``)
 - the difference in test macro-F1 (every model has the same test split)
+- decision agreement: the share of those hours where both pick the same regime
 
-The results set the gate's KS threshold and the macro-F1 margin of its
-head-to-head review, as recorded in docs/ops/retraining.md:
+The results set the gate's KS threshold, the macro-F1 margin of its
+head-to-head review, and the shadow test's minimum agreement, as recorded in
+docs/ops/retraining.md:
 
     uv run python -m model.ks_noise --as-of 2026-11-10T02:00Z --models 6 \\
         --output monitoring/ks_noise.json
@@ -46,11 +48,13 @@ from model.validate import DEFAULT_HOURS, shared_windows
 DEFAULT_MODELS = 6
 SEED_SPACING = 1000  # model k's members use seeds k * 1000 + 0, 1, ...
 KS_MARGIN = 0.05  # added to the largest equivalent pair, then rounded up to a multiple of it
+SHADOW_SAMPLE_HOURS = 24  # the shadow test decides on as few as this many hours
 
 
 def spread(values: list[float]) -> dict[str, float]:
     array = np.asarray(values, dtype=float)
     return {
+        "min": float(array.min()),
         "median": float(np.median(array)),
         "p95": float(np.percentile(array, 95)),
         "max": float(array.max()),
@@ -59,6 +63,23 @@ def spread(values: list[float]) -> dict[str, float]:
 
 def round_up(value: float, step: float) -> float:
     return round(math.ceil(round(value / step, 9)) * step, 10)
+
+
+def round_down(value: float, step: float) -> float:
+    return round(math.floor(round(value / step, 9)) * step, 10)
+
+
+def min_agreement(lowest: float, scored: int, hours: int = SHADOW_SAMPLE_HOURS) -> float:
+    """The shadow test's limit: the lowest agreement between equivalent models,
+    less two standard errors of an ``hours``-hour sample, rounded down to 0.05.
+
+    Agreement seen in every one of ``scored`` hours doesn't mean the models
+    never disagree: the error uses at least the rule-of-three bound, 3 in
+    ``scored`` hours, so a perfect measurement can't demand perfection live.
+    """
+    p = min(lowest, 1 - 3 / scored)
+    error = math.sqrt(p * (1 - p) / hours)
+    return max(0.0, round_down(lowest - 2 * error, 0.05))
 
 
 def measure(
@@ -101,11 +122,13 @@ def measure(
                 "ks": ks,
                 "max_ks": max(ks.values()),
                 "macro_f1_difference": abs(f1[a] - f1[b]),
+                "agreement": float(np.mean(pa.argmax(axis=1) == pb.argmax(axis=1))),
             }
         )
 
     largest_ks = max(p["max_ks"] for p in pairs)
     largest_f1 = max(p["macro_f1_difference"] for p in pairs)
+    lowest_agreement = min(p["agreement"] for p in pairs)
     return {
         "as_of": bars.index[-1].isoformat(),
         "seeds": seeds,
@@ -120,14 +143,18 @@ def measure(
         "ks": {regime: spread([p["ks"][regime] for p in pairs]) for regime in REGIMES},
         "max_ks": spread([p["max_ks"] for p in pairs]),
         "macro_f1_difference": spread([p["macro_f1_difference"] for p in pairs]),
+        "agreement": spread([p["agreement"] for p in pairs]),
         "suggested": {
             "ks_threshold": round_up(largest_ks + KS_MARGIN, KS_MARGIN),
             "macro_f1_margin": round_up(largest_f1, 0.01),
+            "shadow_min_agreement": min_agreement(lowest_agreement, len(windows[0])),
             "rule": (
                 "KS threshold: the largest equivalent pair plus "
                 f"{KS_MARGIN}, rounded up to a multiple of {KS_MARGIN}. "
                 "Macro-F1 margin: the largest difference between equivalent models, "
-                "rounded up to 0.01."
+                "rounded up to 0.01. Shadow minimum agreement: the lowest agreement "
+                f"between equivalent models, less two standard errors of a "
+                f"{SHADOW_SAMPLE_HOURS}-hour sample, rounded down to 0.05."
             ),
         },
         "pairs": pairs,
@@ -139,18 +166,22 @@ def report(result: dict) -> str:
         f"{len(result['seeds'])} models of {result['members']} members, as of {result['as_of']}, "
         f"{result['hours_scored']} hours scored, {len(result['pairs'])} pairs",
         "",
-        f"{'':22}{'median':>8}{'p95':>8}{'max':>8}",
+        f"{'':22}{'min':>8}{'median':>8}{'p95':>8}{'max':>8}",
     ]
     rows = {f"KS {r}": result["ks"][r] for r in REGIMES}
     rows["KS, largest regime"] = result["max_ks"]
     rows["|macro-F1 difference|"] = result["macro_f1_difference"]
+    rows["decision agreement"] = result["agreement"]
     for name, s in rows.items():
-        lines.append(f"{name:22}{s['median']:>8.3f}{s['p95']:>8.3f}{s['max']:>8.3f}")
+        lines.append(
+            f"{name:22}{s['min']:>8.3f}{s['median']:>8.3f}{s['p95']:>8.3f}{s['max']:>8.3f}"
+        )
     suggested = result["suggested"]
     lines += [
         "",
         f"Suggested KS threshold {suggested['ks_threshold']}, "
-        f"macro-F1 margin {suggested['macro_f1_margin']}",
+        f"macro-F1 margin {suggested['macro_f1_margin']}, "
+        f"shadow minimum agreement {suggested['shadow_min_agreement']}",
     ]
     return "\n".join(lines)
 

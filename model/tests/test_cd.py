@@ -137,6 +137,7 @@ def test_a_decided_shadow_test_is_tagged(candidate):
         "champion": "crypto-watch-regime/1",
         "median_ms": 3.2,
         "max_share": 0.5,
+        "agreement": 0.96,
         "max_ks": 0.1,
         "checks": [],
     }
@@ -147,6 +148,7 @@ def test_a_decided_shadow_test_is_tagged(candidate):
     assert recorded["shadow_test"] == "passed"
     assert recorded["shadow_hours"] == "72"
     assert recorded["shadow_max_ks"] == "0.1"
+    assert recorded["shadow_agreement"] == "0.96"
     assert recorded["shadow_vs_production_version"] == "crypto-watch-regime/1"
 
 

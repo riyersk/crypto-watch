@@ -207,7 +207,7 @@ def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
         "shadow_left_out_hours": str(result.get("left_out", 0)),
         "shadow_vs_production_version": str(result.get("champion") or ""),
     }
-    for key in ("median_ms", "slowest_ms", "latency_ratio", "max_share", "max_ks"):
+    for key in ("median_ms", "slowest_ms", "latency_ratio", "max_share", "agreement", "max_ks"):
         if key in result:
             tags[f"shadow_{key}"] = str(result[key])
     set_tags(client, version, tags)
