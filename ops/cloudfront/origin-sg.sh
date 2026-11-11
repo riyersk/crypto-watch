@@ -40,7 +40,7 @@ fi
 
 if [ "$group" = None ]; then
   group=$(aws ec2 create-security-group --group-name "$GROUP" --vpc-id "$vpc" \
-    --description "HTTP from CloudFront's origin-facing addresses only" \
+    --description "HTTP from the CloudFront origin-facing prefix list only" \
     --query GroupId --output text)
   echo "Created $GROUP ($group)"
 fi
