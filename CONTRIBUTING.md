@@ -34,6 +34,32 @@ Details, setup and troubleshooting: [docs/ops/releases.md](docs/ops/releases.md)
 5. The pipeline then opens a back-merge PR into `develop` (from `back-merge/vX.Y.Z`, a branch at the merge commit on `main`), so staging fixes reach the next release. It merges itself once CI passes; if it has conflicts, resolve them like any PR.
 6. GitHub deletes the release branch when its PR merges; nothing to clean up.
 
+## Shipping with the scripts
+
+The steps above are scripted, for a workflow where the changes are prepared (code, commits and the PR text) and a person runs one command per step. Each script takes no arguments: it reads a hand-off file in `.git/ship/`, which is never committed and is written for each change.
+
+| Command | Hand-off | Does |
+|---|---|---|
+| `scripts/ship.sh` | `.git/ship/pr.md` | Tests, push, open or update the PR, wait for the required checks, merge (merge commit) and delete the branch, pull `develop` |
+| `scripts/release.sh` | `.git/ship/release.md` | Cut and push `release/vX.Y.Z`, follow `cd-code.yml` through the chaos gate, the merge to `main`, the tag and the back-merge, confirm production's `/health` reports the version, delete the local release branch |
+
+A hand-off is front matter plus text:
+
+```markdown
+---
+title: feat: what the PR does        (release.md: version, reason)
+branch: feature/123-something
+head: 1a2b3c4                        the commit to ship or release
+base: develop                        optional
+tests: all                           or test files for pytest, space-separated
+---
+The PR body (release.md: optional notes).
+```
+
+Both refuse to start unless the working copy is exactly what the hand-off describes: the branch (`develop` for a release), the `head` commit and a clean tree. A release also needs `develop` to match `origin` and the branch and tag not to exist yet. So a stale hand-off can't ship something else. They never force-push or bypass branch protection: the PR merges only once the required checks pass. They stop at the first failure and leave everything as it is. A failed release keeps its branch, because fixes go there. On success, the hand-off moves to `.git/ship/done/` so it can't run twice.
+
+Every run writes a full log to `.git/ship/logs/<time>-<script>.log` and a one-line summary to `.git/ship/last.json`, with the step it reached, the result and the URLs, so whoever prepared the change can read the outcome. The scripts need `git`, `gh` (logged in) and `uv`; `release.sh` also needs the `crypto-prod` SSH alias. They run with macOS's bash 3.2.
+
 ## Hotfixes
 
 1. If production breaks, first roll back to the previous blue/green slot: `gh workflow run deploy.yml --field environment=production --field rollback=true`.
