@@ -159,7 +159,6 @@ def test_a_candidate_like_the_champion_passes():
         ({"errors": 1}, "errors"),
         ({"latency": 500.0}, "latency"),
         ({"tops": ["flat"] * 12, "champion": False}, "class_share"),
-        ({"champion_tops": ["flat"] * 12}, "agreement"),  # agrees in 4 of 12 hours
     ],
 )
 def test_each_check_can_block(kwargs, failing):
@@ -169,11 +168,11 @@ def test_each_check_can_block(kwargs, failing):
     assert [c["name"] for c in result["checks"] if not c["passed"]] == [failing]
 
 
-def test_without_a_champion_agreement_is_skipped():
+def test_without_a_champion_behaviour_isnt_reported():
     result = checks.evaluate(records(12, champion=False), hours=12, min_stat_hours=12)
 
     assert result["status"] == "passed"
-    assert "skipped" in {c["name"]: c for c in result["checks"]}["agreement"]["detail"]
+    assert "agreement" not in result and "max_ks" not in result
 
 
 def test_same_decisions_pass_however_different_the_probabilities():
@@ -199,14 +198,17 @@ def test_same_decisions_pass_however_different_the_probabilities():
     assert result["max_ks"] > 0.7  # would have failed the old KS check
 
 
-def test_an_accepted_difference_skips_agreement():
+def test_a_different_challenger_isnt_blocked_for_being_different():
+    # Agrees with the champion in 4 of 12 hours: reported, not judged.
     disagreeing = records(12, champion_tops=["flat"] * 12)
 
-    for kwargs in ({"skip_behaviour": True}, {"max_ks": 1.01}):  # cd-model's existing signal
-        result = checks.evaluate(disagreeing, hours=12, min_stat_hours=12, **kwargs)
-        agreement = {c["name"]: c for c in result["checks"]}["agreement"]
-        assert result["status"] == "passed", kwargs
-        assert agreement["detail"].startswith("not checked")
+    result = checks.evaluate(disagreeing, hours=12, min_stat_hours=12, max_ks=0.0)
+
+    behaviour = {c["name"]: c for c in result["checks"]}
+    assert result["status"] == "passed"
+    assert result["agreement"] == pytest.approx(4 / 12, abs=1e-4)
+    assert behaviour["agreement"]["detail"].startswith("for information")
+    assert behaviour["ks"]["detail"].startswith("for information")
 
 
 def test_one_slow_hour_doesnt_fail_latency_but_a_slow_model_does():

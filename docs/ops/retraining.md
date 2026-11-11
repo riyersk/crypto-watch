@@ -90,10 +90,9 @@ ct-model moves staging ──► reload staging ──► health check on produc
    - no hour where the candidate failed to score
    - latency: the challenger's median at most 1.5 times the champion's, hour by hour (ignored when the challenger's median is under 20 ms), and within 200 ms unless the champion wasn't either (one scoring an hour can't estimate a p99; the p99 of real requests is the chaos suite's and the `HighLatencyP99` alert's job)
    - no regime predicted for more than 90% of hours
-   - **decision agreement**: the candidate picks the same regime as the champion in at least 75% of paired hours ([why decisions, not probabilities](#judging-behaviour-live)); skipped when there's no production model yet, and when validation's review already accepted the candidate's difference (`ks_test=accepted_after_review`: the plan step passes `--max-ks 1.01`, which the check reads as "skip")
-   - the per-regime KS statistic against the champion is reported, but doesn't decide
+   - how the candidate's behaviour differs from the champion's (how often it picks the same regime, and the per-regime KS statistic between their probabilities) is **reported, not judged** ([why](#what-the-shadow-test-judges))
 
-   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_agreement`, `shadow_max_ks` (for information), `shadow_vs_production_version`. The records are then deleted.
+   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_agreement` and `shadow_max_ks` (both for information), `shadow_vs_production_version`. The records are then deleted.
 4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
 
 On any failure the run fails and production is unchanged. Each step's results are in its job summary.
@@ -112,7 +111,7 @@ On any failure the run fails and production is unchanged. Each step's results ar
 | `SHADOW_HOURS` | 72 |
 | `SHADOW_P99_MS` (the shadow test's limit on the median; the name is kept so existing settings still apply), `HEALTH_P99_MS` | 200 |
 | `SHADOW_MAX_SHARE` | 0.9 |
-| `SHADOW_MAX_KS` | no longer judged; above 1 skips the agreement check (the plan step's signal for an accepted candidate) |
+| `SHADOW_MAX_KS` | ignored by images from v1.8.0 (KS is only reported); images before that still judge KS with it |
 | `SHADOW_MIN_STAT_HOURS` | 24 |
 | `SHADOW_SHARE_MARGIN` | 0.1 |
 | `SHADOW_DISTURBED_FACTOR` | 3 |
@@ -137,11 +136,15 @@ The hourly run checks the window against the time of the staging check, so a sho
 - Latency is the challenger's median compared with the champion's, hour by hour, so a slow host makes both slow and the ratio stays near 1.
 - Without a champion (the very first production model) there's no control, and the absolute limits apply. Class share also compares with the champion: a candidate fails only if its most-predicted regime is above 90% **and** more than 10 points (`SHADOW_SHARE_MARGIN`) above the champion's share of it, since being as one-sided as the model already serving isn't a regression.
 
-### Judging behaviour live
+### What the shadow test judges
 
-The shadow test used to compare the two models' probability distributions with KS, like the offline gate. Version 10, the first ensemble, failed that way against version 3, a single model: KS 0.84 on bearish over 25 hours, while **both models predicted flat in every one of those hours**. An ensemble's averaged probabilities are smoother than one model's, so their shape differs even when every decision is the same, and over a day KS is noisy besides. Version 10 was promoted by hand (`promotion_detail` on the version says why).
+The shadow test judges what only live conditions can show: that the candidate scores every hour without errors, is fast enough next to the champion on the same host, and isn't stuck on one regime where the champion isn't. It reports, but doesn't judge, how the candidate's behaviour differs from the champion's.
 
-Live, what matters is what the candidate would *do*, so the shadow test judges **decision agreement**: the share of paired hours where it picks the champion's regime. The limit comes from the same measurement as the offline gate (`model.ks_noise`): the lowest agreement between equivalent ensembles over a week, less two standard errors of a 24-hour sample (the shortest window that decides), rounded down to 0.05. Agreement seen in every hour isn't taken to mean the models never disagree: the error allows for the rule-of-three bound, 3 in the hours measured. KS on probabilities stays offline, over a full week, where it's the KS gate's job; live it's only reported.
+It used to judge that too: per-regime KS below a limit, as planned in the proposal, when the offline KS test was a hard block and "different from production" meant "not deployed". The live check was the same rule a second time, on live data. #61 changed the offline rule: a difference beyond training noise now goes to a review that can show, with labelled hours, that a different model is at least as good. Live, after a day or three, there are almost no labelled outcomes, so a difference can't be called better or worse; judging it there could only penalise being different, which is what the review had just stopped doing.
+
+Version 10, the first ensemble, showed the cost. Against version 3, a single model, it failed on KS (bearish 0.84 over 25 hours) while **both predicted flat in every one of those hours**: an ensemble's averaged probabilities are smoother than one model's, so their shape differs even when every decision is the same. It was promoted by hand (`promotion_detail` on the version). Judging decision agreement instead was considered and dropped: in a quiet market, where the champion says flat every hour, a model that always says flat agrees 100%, so agreement can't tell a working model from a useless one either.
+
+What a live check could still catch that nothing earlier does is training/serving skew: the candidate behaving differently live than it did offline on the same hours (a feature mismatch, a bad artifact). That compares the candidate with itself, not with production; it isn't built.
 
 ### Testing a version again
 
