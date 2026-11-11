@@ -147,6 +147,18 @@ def create_app(
     application = FastAPI(title="crypto-watch", version=release(), lifespan=lifespan)
     application.add_exception_handler(RequestValidationError, validation_error_response)
 
+    @application.middleware("http")
+    async def no_caching_unless_said(request: Request, call_next):
+        """Responses aren't cached unless a route says otherwise.
+
+        The public entry point is CloudFront, whose Free plan only has default
+        caching rules: without a Cache-Control header it may keep a response
+        for hours, and forecasts change every hour (docs/ops/cloudfront.md).
+        """
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
     model_uri = os.environ.get(MODEL_URI_ENV)
     registry_factory = (lambda: registry) if registry is not None else None
     if model_path is None and model_uri:
@@ -335,7 +347,8 @@ def create_app(
     @application.get("/", include_in_schema=False)
     def page() -> HTMLResponse:
         """The prediction page: the current regime and recent predictions (app/static)."""
-        return HTMLResponse(PAGE.read_text())
+        # The page itself only changes with a release; its data comes from the API.
+        return HTMLResponse(PAGE.read_text(), headers={"Cache-Control": "public, max-age=60"})
 
     @application.get("/predictions", response_model=PredictionsResponse)
     def predictions(
