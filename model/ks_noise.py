@@ -10,9 +10,11 @@ get their own, never shared with another model), then for every pair:
 - the KS statistic per regime, on the same recent hours ``model.validate``
   scores (the last week before ``as_of``)
 - the difference in test macro-F1 (every model has the same test split)
+- decision agreement: the share of those hours where both pick the same regime
 
 The results set the gate's KS threshold and the macro-F1 margin of its
-head-to-head review, as recorded in docs/ops/retraining.md:
+head-to-head review, as recorded in docs/ops/retraining.md. Agreement is
+recorded for reference: how alike equivalent models' decisions are.
 
     uv run python -m model.ks_noise --as-of 2026-11-10T02:00Z --models 6 \\
         --output monitoring/ks_noise.json
@@ -51,6 +53,7 @@ KS_MARGIN = 0.05  # added to the largest equivalent pair, then rounded up to a m
 def spread(values: list[float]) -> dict[str, float]:
     array = np.asarray(values, dtype=float)
     return {
+        "min": float(array.min()),
         "median": float(np.median(array)),
         "p95": float(np.percentile(array, 95)),
         "max": float(array.max()),
@@ -101,6 +104,7 @@ def measure(
                 "ks": ks,
                 "max_ks": max(ks.values()),
                 "macro_f1_difference": abs(f1[a] - f1[b]),
+                "agreement": float(np.mean(pa.argmax(axis=1) == pb.argmax(axis=1))),
             }
         )
 
@@ -120,6 +124,7 @@ def measure(
         "ks": {regime: spread([p["ks"][regime] for p in pairs]) for regime in REGIMES},
         "max_ks": spread([p["max_ks"] for p in pairs]),
         "macro_f1_difference": spread([p["macro_f1_difference"] for p in pairs]),
+        "agreement": spread([p["agreement"] for p in pairs]),
         "suggested": {
             "ks_threshold": round_up(largest_ks + KS_MARGIN, KS_MARGIN),
             "macro_f1_margin": round_up(largest_f1, 0.01),
@@ -139,13 +144,16 @@ def report(result: dict) -> str:
         f"{len(result['seeds'])} models of {result['members']} members, as of {result['as_of']}, "
         f"{result['hours_scored']} hours scored, {len(result['pairs'])} pairs",
         "",
-        f"{'':22}{'median':>8}{'p95':>8}{'max':>8}",
+        f"{'':22}{'min':>8}{'median':>8}{'p95':>8}{'max':>8}",
     ]
     rows = {f"KS {r}": result["ks"][r] for r in REGIMES}
     rows["KS, largest regime"] = result["max_ks"]
     rows["|macro-F1 difference|"] = result["macro_f1_difference"]
+    rows["decision agreement"] = result["agreement"]
     for name, s in rows.items():
-        lines.append(f"{name:22}{s['median']:>8.3f}{s['p95']:>8.3f}{s['max']:>8.3f}")
+        lines.append(
+            f"{name:22}{s['min']:>8.3f}{s['median']:>8.3f}{s['p95']:>8.3f}{s['max']:>8.3f}"
+        )
     suggested = result["suggested"]
     lines += [
         "",
