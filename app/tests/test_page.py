@@ -28,6 +28,15 @@ def test_the_page_is_served_at_the_root():
     assert 'id="follow"' in response.text
 
 
+def test_the_page_may_be_cached_briefly_and_the_api_not_at_all():
+    client = TestClient(create_app())
+
+    assert client.get("/").headers["cache-control"] == "public, max-age=60"
+    for path in ("/health", "/predictions", "/follow", "/docs"):
+        assert client.get(path).headers["cache-control"] == "no-store", path
+    assert client.post("/predict").headers["cache-control"] == "no-store"
+
+
 def test_no_history_where_predictions_arent_logged():
     body = TestClient(create_app()).get("/predictions").json()
 

@@ -18,13 +18,14 @@ Docker, Nginx, the app and its settings are installed by Ansible (#63); this pag
 |---|---|---|
 | 22 (SSH) | `crypto-watch-ci` security group, your IP | Ansible from CI; you |
 | 80 (HTTP) | `crypto-watch-ci` security group, ops security group, your IP | deploy checks and chaos tests from CI; Prometheus on the ops instance scrapes `/metrics` (Week 4); you |
+| 80 (HTTP), production only | `crypto-watch-cloudfront-origin` security group: CloudFront's origin-facing addresses (AWS-managed prefix list) | the public entry point, [cloudfront.md](cloudfront.md) |
 
 | Port on the ops instance | Accepted from | Why |
 |---|---|---|
 | 6379 (Redis) | staging and production security groups | live features |
 | 5000 (MLflow) | staging and production security groups | models, with the read-only `reader` account |
 
-Nothing is open to `0.0.0.0/0`. To make production's API public later, add port 80 from anywhere to its security group only.
+Nothing is open to `0.0.0.0/0`. The public reaches production through CloudFront, over HTTPS, with WAF rate limiting ([cloudfront.md](cloudfront.md)).
 
 ## Setup
 

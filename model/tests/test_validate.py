@@ -162,3 +162,75 @@ def test_main_reads_the_archive_and_exits_by_outcome(registry, tmp_path, capsys)
     # Beyond the noise, and the review can't pass: a margin of -1 asks for a
     # macro-F1 a whole point above production's.
     assert validate.main([*args, "--threshold", "0", "--f1-margin", "-1"]) == 1
+
+
+# ---- Queueing behind a candidate mid shadow test ----
+
+
+@pytest.fixture
+def three(registry, trained, tracking_uri):  # noqa: F811
+    """Version 1 in production, 2 on staging, and a newly registered 3."""
+    output_dir, result = trained
+    tracking.log_training_run(
+        output_dir, result, LabelConfig(), FAST, DATA, tracking_uri=tracking_uri, margin=-1.0
+    )
+    registry.set_registered_model_alias(NAME, "production", "1")
+    registry.set_registered_model_alias(NAME, "staging", "2")
+    return registry
+
+
+def candidate_tags(client, **values):
+    for key, value in values.items():
+        client.set_model_version_tag(NAME, "2", key, value)
+
+
+@pytest.mark.parametrize(
+    "progress",
+    [
+        {},  # not checked yet
+        {"staging_check": "passed"},  # shadow test running
+        {"staging_check": "passed", "shadow_test": "passed"},  # promotion pending
+    ],
+)
+def test_a_passing_version_queues_behind_an_undecided_candidate(three, features, progress):
+    candidate_tags(three, **progress)
+
+    result = validate.validate(three, "3", features, hours=48)
+
+    assert result.promote and result.queued_behind == "2"
+    assert aliases(three) == {"production": "1", "staging": "2"}
+    assert tags(three, "3")["queued"] == "2"
+    assert "**Queued:**" in validate.summary(result)
+
+
+@pytest.mark.parametrize(
+    "decided",
+    [
+        {"staging_check": "failed"},
+        {"staging_check": "passed", "shadow_test": "failed"},
+        {"staging_check": "passed", "shadow_test": "passed", "promotion": "rolled_back"},
+    ],
+)
+def test_once_the_candidate_is_decided_the_next_version_replaces_it(three, features, decided):
+    candidate_tags(three, **decided)
+
+    result = validate.validate(three, "3", features, hours=48)
+
+    assert result.queued_behind is None
+    assert aliases(three)["staging"] == "3"
+    assert "queued" not in tags(three, "3")
+
+
+def test_nothing_waits_when_staging_is_production(three, features):
+    three.set_registered_model_alias(NAME, "staging", "1")
+
+    result = validate.validate(three, "3", features, hours=48)
+
+    assert result.queued_behind is None and aliases(three)["staging"] == "3"
+
+
+def test_a_rejected_version_isnt_queued(three, features):
+    result = validate.validate(three, "3", features, hours=48, threshold=0.0)
+
+    assert result.status == "rejected" and result.queued_behind is None
+    assert "queued" not in tags(three, "3")

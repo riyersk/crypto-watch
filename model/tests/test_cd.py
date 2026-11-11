@@ -166,6 +166,29 @@ def test_a_check_that_didnt_run_counts_as_failed(tmp_path):
     assert cd.load_result(tmp_path / "missing.json")["status"] == "failed"
 
 
+def test_a_new_staging_version_needs_its_check(candidate):
+    needed, version, _ = cd.needs_check(candidate)
+
+    assert (needed, version) == (True, "2")
+
+
+def test_a_checked_candidate_isnt_checked_again(candidate):
+    tag(candidate, staging_check="passed", staging_check_at=CHECKED.isoformat())
+
+    needed, version, reason = cd.needs_check(candidate)
+
+    assert (needed, version) == (False, "2")
+    assert "isn't checked again" in reason
+    assert tags(candidate, "2")["staging_check_at"] == CHECKED.isoformat()  # window untouched
+
+
+def test_nothing_to_check_without_a_candidate(registry):  # noqa: F811
+    assert cd.needs_check(registry)[0] is False
+    registry.set_registered_model_alias(NAME, "staging", "1")
+    registry.set_registered_model_alias(NAME, "production", "1")
+    assert cd.needs_check(registry)[0] is False
+
+
 def test_main_needs_the_mlflow_address(monkeypatch, capsys):
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
 
@@ -181,6 +204,8 @@ def test_main_writes_the_plan_and_the_status(candidate, tracking_uri, tmp_path, 
 
     assert cd.main(["--summary", str(summary), "next", "--output", str(output)]) == 0
     assert "action=none" in output.read_text()
+    assert cd.main(["--summary", str(summary), "needs-check", "--output", str(output)]) == 0
+    assert "needed=true\nversion=2\n" in output.read_text()
 
     args = ["record-check", "--version", "2", "--result", str(result)]
     assert cd.main(["--summary", str(summary), *args, "--status-output", str(output)]) == 0

@@ -42,7 +42,7 @@ gh api repos/siyer5_ncstate/crypto-watch/dispatches -f event_type=drift-detected
    - **head-to-head:** on the candidate's test hours that neither model trained on (from the start of production's own test split, so not its validation hours either), the candidate's macro-F1 beats persistence's and is at most **0.07** below production's (the measured noise between equivalent models), with at least 48 such hours
 
    Pass: `accepted_after_review`. Fail: `rejected`, the aliases don't change, and the run fails; production keeps its model, which is safe. Rejections only need a person when they keep happening, which `ProductionModelStale` catches ([monitoring.md](monitoring.md#alerts)).
-5. **Promote to staging**: on pass, skip or acceptance, `staging` moves to the new version, which deploys it to the staging environment.
+5. **Promote to staging**: on pass, skip or acceptance, `staging` moves to the new version, which deploys it to the staging environment, unless staging holds a candidate whose way to production isn't decided yet ([queue](#one-candidate-at-a-time)).
 
 Every outcome is recorded on the model version as tags and in the run's job summary. Nothing goes to GitHub artifacts.
 
@@ -53,6 +53,15 @@ Every outcome is recorded on the model version as tags and in the run's job summ
 | `ks_max_statistic`, `ks_threshold`, `ks_hours`, `ks_vs_production_version` | the KS comparison |
 | `review_failed` | the review checks that failed, comma-separated (empty when it passed) |
 | `review_hours`, `review_candidate_macro_f1`, `review_production_macro_f1`, `review_persistence_macro_f1` | the head-to-head |
+| `queued` | the candidate it waited behind; `staging` didn't move |
+
+### One candidate at a time
+
+Retraining is daily, but a shadow test needs at least 24 hours (and `SHADOW_HOURS`, 72 by default) before it's decided. If each retrain replaced the candidate on staging, the shadow test would restart every day and nothing would reach production. So a version that passes validation while staging holds an **undecided** candidate (not production, its staging check and shadow test haven't failed, and it has no promotion result yet) is tagged `queued` with that candidate's version, and `staging` stays. The run succeeds; its summary says it was queued.
+
+Once the candidate is decided (promoted, rolled back, or failed its staging check or shadow test), the next retrain becomes the candidate as usual. Queued versions aren't revisited: the next retrain is trained on fresher data anyway.
+
+`cd-model`'s staging check runs after every successful `ct-model`, so it first asks MLflow whether staging's version still needs one (`model.cd needs-check`): a queued run didn't move staging, and checking the candidate again would restart its shadow window. A check started by hand (`--field action=check-staging`) always runs.
 
 The summary shows KS statistics but no p-values: consecutive hours are strongly correlated, so 168 hourly samples carry far less information than a KS test assumes, and its p-values would be misleadingly small.
 
