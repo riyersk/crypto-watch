@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import requests
 
 from app.predictor import Predictor
 from app.registry import (
@@ -84,6 +85,22 @@ class ModelSource:
     @property
     def description(self) -> str:
         return self.uri or str(self.path)
+
+    def current_version(self) -> str | None:
+        """The registry version (``name/version``) the alias points to now, without loading it.
+
+        None for a file, or if the registry can't be asked (the caller keeps
+        what it has).
+        """
+        if self.uri is None:
+            return None
+        try:
+            ref = ModelRef.parse(self.uri)
+            info = self.registry().alias_version(ref)
+            return f"{ref.name}/{info['version']}"
+        except (ValueError, KeyError, RegistryError, requests.RequestException) as err:
+            logger.warning("Can't resolve %s: %s", self.uri, err)
+            return None
 
     def load(self) -> LoadedModel:
         """Fetch, load and check the model; raises ModelLoadError rather than return a bad one."""

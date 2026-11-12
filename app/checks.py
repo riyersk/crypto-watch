@@ -188,6 +188,12 @@ def disturbed_hours(records: list[ShadowRecord], factor: float) -> set[pd.Timest
     }
 
 
+def current_champion(records: list[ShadowRecord]) -> str | None:
+    """The champion version in the newest record that has one."""
+    versioned = [r for r in records if r.champion.registry_version is not None]
+    return max(versioned, key=lambda r: r.bar_time).champion.registry_version if versioned else None
+
+
 def evaluate(
     records: list[ShadowRecord],
     hours: int = DEFAULT_SHADOW_HOURS,
@@ -198,6 +204,7 @@ def evaluate(
     share_margin: float = DEFAULT_SHARE_MARGIN,
     disturbed_factor: float = DEFAULT_DISTURBED_FACTOR,
     latency_ratio: float = DEFAULT_LATENCY_RATIO,
+    champion: str | None = None,
 ) -> dict:
     """Judge a challenger's shadow records once there's enough data to decide.
 
@@ -214,11 +221,30 @@ def evaluate(
     show that offline checks can't. Reported only: how often the challenger
     picks the champion's regime, and the per-regime KS statistic between their
     probabilities. ``max_ks`` is accepted for older callers and ignored.
+
+    Every hour must be judged against the same control: the version production
+    serves now. Hours scored against an earlier champion (production moved
+    during the window) are left out like disturbed ones. The current champion
+    is ``champion`` if given, otherwise the one in the newest record.
     """
     needed = max(hours, min_stat_hours)
     disturbed = disturbed_hours(records, disturbed_factor)
     records = [r for r in records if r.bar_time not in disturbed]
-    result: dict = {"records": len(records), "hours": needed, "left_out": len(disturbed)}
+    current = champion or current_champion(records)
+    superseded = [
+        r
+        for r in records
+        if current is not None
+        and r.champion.registry_version is not None
+        and r.champion.registry_version != current
+    ]
+    records = [r for r in records if r not in superseded]
+    result: dict = {
+        "records": len(records),
+        "hours": needed,
+        "left_out": len(disturbed),
+        "superseded": len(superseded),
+    }
     if len(records) < needed:
         return {**result, "status": "waiting", "checks": []}
     result["first_hour"] = records[0].bar_time.isoformat()
@@ -354,6 +380,9 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_cmd.add_argument("--share-margin", type=float, default=DEFAULT_SHARE_MARGIN)
     evaluate_cmd.add_argument("--disturbed-factor", type=float, default=DEFAULT_DISTURBED_FACTOR)
     evaluate_cmd.add_argument("--latency-ratio", type=float, default=DEFAULT_LATENCY_RATIO)
+    evaluate_cmd.add_argument(
+        "--champion", help="production's version (default: the champion in the newest record)"
+    )
 
     decide_cmd = commands.add_parser("decide", help="delete a decided challenger's records")
     decide_cmd.add_argument("--challenger", required=True)
@@ -398,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
             args.share_margin,
             args.disturbed_factor,
             args.latency_ratio,
+            args.champion,
         )
         print(json.dumps({"challenger": args.challenger, **result}))
         return 0

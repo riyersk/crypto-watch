@@ -194,6 +194,11 @@ def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
         if result.get("left_out")
         else ""
     )
+    if result.get("superseded"):
+        left_out += (
+            f" {result['superseded']} more left out: scored against an earlier"
+            " production model, before production moved."
+        )
     if status == "waiting":
         return (
             f"## Shadow test: version {version} waiting\n\n"
@@ -205,6 +210,7 @@ def record_shadow(client: MlflowClient, version: str, result: dict) -> str:
         "shadow_test_at": now(),
         "shadow_hours": str(result.get("records", 0)),
         "shadow_left_out_hours": str(result.get("left_out", 0)),
+        "shadow_superseded_hours": str(result.get("superseded", 0)),
         "shadow_vs_production_version": str(result.get("champion") or ""),
     }
     for key in ("median_ms", "slowest_ms", "latency_ratio", "max_share", "agreement", "max_ks"):

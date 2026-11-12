@@ -420,3 +420,44 @@ def test_over_the_slo_where_the_champion_isnt_fails():
     result = checks.evaluate(hours, hours=24, latency_ratio=2.0)
 
     assert not {c["name"]: c for c in result["checks"]}["latency"]["passed"]
+
+
+def with_champion(record: ShadowRecord, version: str) -> ShadowRecord:
+    champion = record.champion
+    return ShadowRecord(
+        record.bar_time,
+        record.recorded_at,
+        record.challenger,
+        ModelScore(version, champion.model_version, champion.probabilities, champion.latency_ms),
+    )
+
+
+def test_hours_against_an_earlier_champion_are_left_out():
+    # Production moved from version 3 to 10 six hours into the window.
+    hours = [
+        with_champion(r, "crypto-watch-regime/3" if i < 6 else "crypto-watch-regime/10")
+        for i, r in enumerate(records(18))
+    ]
+
+    short = checks.evaluate(hours, hours=18, min_stat_hours=12)
+    enough = checks.evaluate(hours, hours=12, min_stat_hours=12)
+
+    assert (short["status"], short["records"], short["superseded"]) == ("waiting", 12, 6)
+    assert (enough["status"], enough["champion"]) == ("passed", "crypto-watch-regime/10")
+
+
+def test_the_current_champion_can_be_given():
+    hours = [
+        with_champion(r, "crypto-watch-regime/3" if i < 6 else "crypto-watch-regime/10")
+        for i, r in enumerate(records(18))
+    ]
+
+    result = checks.evaluate(hours, hours=6, min_stat_hours=6, champion="crypto-watch-regime/3")
+
+    assert (result["records"], result["superseded"]) == (6, 12)
+
+
+def test_without_a_champion_nothing_is_superseded():
+    result = checks.evaluate(records(12, champion=False), hours=12, min_stat_hours=12)
+
+    assert result["superseded"] == 0
