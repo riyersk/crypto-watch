@@ -196,6 +196,7 @@ class ShadowRecorder:
         models: Callable[[], tuple[LoadedModel | None, LoadedModel | None]],
         clock: Callable[[], pd.Timestamp],
         metrics=None,
+        follow_champion: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
         self.coin = coin
@@ -203,6 +204,9 @@ class ShadowRecorder:
         self.models = models  # (challenger, champion), read once per tick
         self.clock = clock
         self.metrics = metrics
+        # Called before each new hour is scored, so the champion is whatever
+        # production serves now, not what it served when staging last reloaded.
+        self.follow_champion = follow_champion
 
     def tick(self) -> Result:
         """Record the newest hour if it's fresh and not recorded yet; never raises."""
@@ -233,6 +237,9 @@ class ShadowRecorder:
         if last is not None and last >= live.window.bar_time:
             return "already_recorded"  # the usual case: checked again within the hour
 
+        if self.follow_champion is not None:
+            self.follow_champion()
+            challenger, champion = self.models()
         record = ShadowRecord(
             bar_time=live.window.bar_time,
             recorded_at=self.clock(),

@@ -217,6 +217,32 @@ def create_app(
     def freshness() -> Freshness:
         return window_cache.freshness(clock(), application.state.max_feature_age)
 
+    def follow_production() -> None:
+        """Keep staging's champion on the version production serves now.
+
+        The production alias can move while a candidate is in its shadow test
+        (a promotion, or one by hand), and staging only resolves it when it
+        reloads. Checked before each new hour is recorded; if the registry
+        can't be asked, the current champion stays.
+        """
+        current = application.state.champion
+        latest = champion_source.current_version()
+        if latest is None or (current is not None and current.registry_version == latest):
+            return
+        if not reload_lock.acquire(timeout=30):
+            return  # a /reload is running; it reloads the champion too
+        try:
+            try:
+                loaded = champion_source.load()
+            except ModelLoadError as err:
+                logger.warning("Production moved to %s, but loading it failed: %s", latest, err)
+                return
+            install_champion(loaded)
+        finally:
+            reload_lock.release()
+        previous = current.registry_version if current else "none"
+        logger.info("Champion: %s -> %s (production moved)", previous, loaded.registry_version)
+
     # The shadow test needs a champion to compare with, so it runs on staging only.
     application.state.shadow = None
     application.state.shadow_loop = None
@@ -228,6 +254,7 @@ def create_app(
             lambda: (application.state.model, application.state.champion),
             clock,
             metrics,
+            follow_champion=follow_production,
         )
         application.state.shadow_loop = ShadowLoop(application.state.shadow, interval_from_env())
 

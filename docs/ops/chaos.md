@@ -1,6 +1,6 @@
 # Chaos suite
 
-Faults injected into **staging** under load, each judged against the SLOs. Production and the shared services on the ops instance are never touched (the exercises that do touch them are run by hand, see the resilience exercises issue).
+Faults injected into **staging** under load, each judged against the SLOs. Production and the shared services on the ops instance are never touched (the exercises that do touch them were run by hand: [resilience-exercises.md](resilience-exercises.md)).
 
 | Piece | What it does |
 |---|---|
