@@ -92,7 +92,7 @@ ct-model moves staging ──► reload staging ──► health check on produc
    - no regime predicted for more than 90% of hours
    - how the candidate's behaviour differs from the champion's (how often it picks the same regime, and the per-regime KS statistic between their probabilities) is **reported, not judged** ([why](#what-the-shadow-test-judges))
 
-   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_agreement` and `shadow_max_ks` (both for information), `shadow_vs_production_version`. The records are then deleted.
+   Fewer recorded hours than the window (an outage) means it waits and tries again next hour. Result: tags `shadow_test`, `shadow_hours`, `shadow_left_out_hours`, `shadow_superseded_hours`, `shadow_median_ms`, `shadow_slowest_ms`, `shadow_latency_ratio`, `shadow_max_share`, `shadow_agreement` and `shadow_max_ks` (both for information), `shadow_vs_production_version`. The records are then deleted.
 4. **Promotion** on pass: `production` moves to the candidate, production's live slot reloads, and `/health` must report the new version within 30 seconds. Otherwise `production` moves back to the previous version and production reloads it. Result: tag `promotion` (`promoted`, `rolled_back` or `rollback_failed`).
 
 On any failure the run fails and production is unchanged. Each step's results are in its job summary.
@@ -135,6 +135,12 @@ The hourly run checks the window against the time of the staging check, so a sho
 - An hour where only the challenger failed counts against it.
 - Latency is the challenger's median compared with the champion's, hour by hour, so a slow host makes both slow and the ratio stays near 1.
 - Without a champion (the very first production model) there's no control, and the absolute limits apply. Class share also compares with the champion: a candidate fails only if its most-predicted regime is above 90% **and** more than 10 points (`SHADOW_SHARE_MARGIN`) above the champion's share of it, since being as one-sided as the model already serving isn't a regression.
+
+### The champion is always production's current model
+
+Staging resolves both aliases when it reloads, but `production` can move while a candidate is in its shadow test: the pipeline promotes, or someone promotes or rolls back by hand. Version 12's window had two champions that way: version 3 until the v1.8.0 deploy reloaded staging, then version 10, which had been promoted by hand hours earlier.
+
+So before scoring each new hour, staging asks MLflow which version `@production` points to and, if it moved, loads that version as its champion (under the same lock as `/reload`; if MLflow can't be asked, the current champion stays and recording goes on). And the evaluation judges every hour against one control: hours scored against an earlier champion are left out, like disturbed ones, and counted in `shadow_superseded_hours`; the window waits for replacements. The current champion is the one in the newest record (`app.checks evaluate --champion` overrides it).
 
 ### What the shadow test judges
 

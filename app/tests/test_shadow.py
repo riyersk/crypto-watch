@@ -253,3 +253,73 @@ def test_no_shadow_test_without_a_champion(model_artifact, server):
 
     assert application.state.shadow is None
     assert application.state.shadow_loop is None
+
+
+# Staging's champion follows production while a candidate is in its shadow test.
+
+
+@pytest.fixture
+def moving_production(tmp_path, monkeypatch, server):
+    """Staging serving and comparing with version 7; ``move(n)`` repoints both aliases at n."""
+    monkeypatch.setenv("MODEL_URI", "models:/crypto-watch-regime@staging")
+    monkeypatch.setenv("CHAMPION_URI", "models:/crypto-watch-regime@production")
+    mlflow = FakeMlflow()
+    mlflow.point("7", "run7", make_artifact(tmp_path / "v7", seed=7).read_bytes())
+    online = RedisOnlineStore(fakeredis.FakeRedis(server=server))
+    online.write(window())
+    now = {"t": NOW}
+    application = create_app(
+        online_store=online,
+        clock=lambda: now["t"],
+        registry=RegistryClient(BASE, "reader", "x", http=mlflow),
+    )
+
+    def next_hour() -> None:
+        now["t"] += pd.Timedelta("1h")
+        online.write(window(bar_time=now["t"].floor("h")))
+
+    def move(version: int) -> None:
+        artifact = make_artifact(tmp_path / f"v{version}", seed=version).read_bytes()
+        mlflow.point(str(version), f"run{version}", artifact)
+
+    application.state.test = {"mlflow": mlflow, "next_hour": next_hour, "move": move}
+    return application
+
+
+def champions(server) -> list[str]:
+    records = ShadowStore(fakeredis.FakeRedis(server=server)).read(COIN, "crypto-watch-regime/7")
+    return [r.champion.registry_version for r in records]
+
+
+def test_the_champion_follows_production_when_it_moves(moving_production, server):
+    app, test = moving_production, moving_production.state.test
+    assert app.state.shadow.tick() == "recorded"
+
+    test["move"](8)  # production promoted (or rolled forward by hand) mid-test
+    test["next_hour"]()
+    assert app.state.shadow.tick() == "recorded"
+
+    assert champions(server) == ["crypto-watch-regime/7", "crypto-watch-regime/8"]
+    assert app.state.champion.registry_version == "crypto-watch-regime/8"
+    assert app.state.model.registry_version == "crypto-watch-regime/7"  # the candidate stays
+
+
+def test_the_champion_stays_while_the_registry_cant_be_asked(moving_production, server):
+    app, test = moving_production, moving_production.state.test
+    app.state.shadow.tick()
+
+    test["mlflow"].down = True
+    test["next_hour"]()
+    assert app.state.shadow.tick() == "recorded"  # recording goes on
+
+    assert champions(server) == ["crypto-watch-regime/7", "crypto-watch-regime/7"]
+
+
+def test_the_registry_is_only_asked_when_a_new_hour_is_recorded(moving_production):
+    app, test = moving_production, moving_production.state.test
+    app.state.shadow.tick()
+    asked = len(test["mlflow"].calls)
+
+    assert app.state.shadow.tick() == "already_recorded"
+
+    assert len(test["mlflow"].calls) == asked
