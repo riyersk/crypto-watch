@@ -9,6 +9,7 @@ Prometheus on the ops instance scrapes `/metrics` on staging and production ever
 | Grafana (from Grafana's apt repository, held at the installed version) | `grafana-server.service`, `127.0.0.1:3000` | data source and dashboard: `monitoring/grafana/`; settings: `ops/systemd/grafana-server.service.d/crypto-watch.conf` |
 | node_exporter 1.9.1 | `node-exporter.service`, `127.0.0.1:9100`: the ops instance's CPU, memory and disk, plus metrics files in `/var/lib/node_exporter/textfile` | `ops/systemd/node-exporter.service` |
 | Delayed accuracy, and the page's follow total | `crypto-watch-accuracy.timer`, hourly at :10 | `model/accuracy.py`, `model/follow.py`, `ops/systemd/crypto-watch-accuracy.*` |
+| MLflow readiness | `crypto-watch-mlflow-probe.timer`, every minute: resolves `@production` through MLflow's API with the `reader` account and times it (MLflow's own `/health` only says the web server is up) | `model/mlflow_probe.py`, `ops/systemd/crypto-watch-mlflow-probe.*` |
 | Input drift | `crypto-watch-drift.timer`, hourly at :12; settings in `/etc/crypto-watch/monitoring.env` (root only) | `model/drift.py`, `monitoring/drift_thresholds.json`, `ops/systemd/crypto-watch-drift.*` |
 | Retraining on drift | `monitor.yml` on the CI runner, started hourly at :52 by a timer there ([ci-runner.md](ci-runner.md#scheduled-workflows)) | `.github/workflows/monitor.yml` |
 
@@ -132,6 +133,9 @@ The live data isn't touched: the injection makes the detector more sensitive, wh
 | `ModelBelowBaseline` | The model's 7-day macro-F1 is below persistence's, with at least 72 resolved hours, for 24 hours |
 | `AccuracyJobStale` | The delayed-accuracy job hasn't run in 3 hours |
 | `PredictionLogStalled` | No production prediction has resolved in 12 hours |
+| `MLflowUnavailable` | Resolving `@production` through MLflow's API has failed for 5 minutes (hosts keep serving their cached models; `/reload`, promotion, retraining and drift fail) |
+| `MLflowSlow` | MLflow answers, but takes over 3 seconds, for 10 minutes (clients time out at 10) |
+| `MLflowProbeStale` | The MLflow probe hasn't run in 10 minutes |
 | `OpsMemoryLow`, `OpsDiskLow` | The ops instance has under 10% memory or 15% disk free, for 10 minutes |
 | `FeatureDrift` | A feature has been over its drift threshold for 6 consecutive hours; starts retraining |
 | `DriftJobStale` | The input-drift job hasn't run in 3 hours |
@@ -313,6 +317,21 @@ On your Mac unless a step says otherwise, with the AWS profile from [aws.md](aws
     The state file (consecutive hours over each threshold) is created for `ubuntu`, which the job runs as; `/var/lib/crypto-watch` itself belongs to root. The log's JSON line names the reference model (`crypto-watch-regime/3`, or whichever is in production), each feature's statistic and threshold, and `"drifting": []` unless something already drifts.
 
 14. **Reload Prometheus** for the drift rules: `sudo systemctl reload crypto-watch-prometheus`.
+
+15. **Start the MLflow probe** (on the ops instance). It uses step 12's `reader` account:
+
+    ```bash
+    cd /opt/crypto-watch
+    sudo cp ops/systemd/crypto-watch-mlflow-probe.service ops/systemd/crypto-watch-mlflow-probe.timer /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now crypto-watch-mlflow-probe.timer
+    sudo systemctl start crypto-watch-mlflow-probe.service
+    journalctl -u crypto-watch-mlflow-probe.service -n 2 --no-pager
+    cat /var/lib/node_exporter/textfile/crypto_watch_mlflow.prom
+    sudo systemctl reload crypto-watch-prometheus
+    ```
+
+    The log line is `{"up": true, "seconds": 0.0..., "version": "12", "error": null}`. A run costs about a second of CPU a minute.
 
 `monitor.yml` needs nothing set up beyond the timers in [ci-runner.md](ci-runner.md#scheduled-workflows); it reaches Prometheus through step 1's rule.
 

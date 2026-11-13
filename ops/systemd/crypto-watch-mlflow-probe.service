@@ -1,0 +1,15 @@
+[Unit]
+Description=crypto-watch: is MLflow answering real API requests? (readiness probe)
+Wants=network-online.target
+After=network-online.target crypto-watch-mlflow.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/opt/crypto-watch
+# MLflow's read-only reader account, shared with the drift job. Root-only (chmod 600).
+EnvironmentFile=/etc/crypto-watch/monitoring.env
+ExecStart=/home/ubuntu/.local/bin/uv run --frozen --no-default-groups python -m model.mlflow_probe \
+    --textfile /var/lib/node_exporter/textfile/crypto_watch_mlflow.prom
+# The request itself times out after 10 s; this is the backstop.
+TimeoutStartSec=2min
