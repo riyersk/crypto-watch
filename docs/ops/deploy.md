@@ -13,7 +13,7 @@ request ───► │ Nginx :80 ──► live slot      │   e.g. green :80
 
 1. **Find the idle slot** (`/etc/crypto-watch/active-slot` records the live one).
 2. **Start the image there:** log in to GHCR with the run's short-lived token, pull the exact image by digest, run it with the host's settings (`/etc/crypto-watch/app.env`), the model cache, and a 768 MB memory limit; then log out, so no registry credential stays on the host.
-3. **Check it before any traffic moves:** `/health` returns 200 (it retries for up to 2 minutes while the container loads its model from MLflow), a model is loaded, features are fresh, and one live `POST /predict` succeeds. If any check fails, the new container is stopped, traffic stays where it was, and the deploy fails.
+3. **Check it before any traffic moves:** `/health` returns 200, which it only does once a model is loaded (it retries for up to 2 minutes while the container loads its model from MLflow), features are fresh, and one live `POST /predict` succeeds. If any check fails, the new container is stopped, traffic stays where it was, and the deploy fails.
 4. **Switch:** rewrite Nginx's upstream to the new slot, with the previous slot as a **backup** (Nginx retries there if the live slot can't be reached, which chaos scenario 1 relies on), and reload Nginx. Requests in flight finish on the old slot.
 5. **Confirm through Nginx** that `/health` reports the new model.
 

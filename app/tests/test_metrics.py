@@ -23,8 +23,8 @@ def test_metrics_endpoint_returns_prometheus_text():
     assert "http_request_duration_seconds" in response.text
 
 
-def test_request_counter_increments_per_route_and_status():
-    application = create_app()
+def test_request_counter_increments_per_route_and_status(model_artifact):
+    application = create_app(model_artifact)
     client = TestClient(application)
 
     client.get("/health")
@@ -34,8 +34,8 @@ def test_request_counter_increments_per_route_and_status():
     assert sample(application, "http_requests_total", labels) == 2
 
 
-def test_latency_histogram_records_each_request():
-    application = create_app()
+def test_latency_histogram_records_each_request(model_artifact):
+    application = create_app(model_artifact)
 
     TestClient(application).get("/health")
 
@@ -54,8 +54,8 @@ def test_unknown_paths_share_one_unmatched_label():
     assert sample(application, "http_requests_total", labels) == 2
 
 
-def test_apps_have_independent_metrics():
-    first, second = create_app(), create_app()
+def test_apps_have_independent_metrics(model_artifact):
+    first, second = create_app(model_artifact), create_app(model_artifact)
 
     TestClient(first).get("/health")
 

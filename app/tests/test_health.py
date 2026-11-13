@@ -4,14 +4,14 @@ from app import __version__
 from app.main import create_app
 
 
-def test_health_returns_ok_with_versions():
+def test_health_without_a_model_is_503_with_the_same_body():
     client = TestClient(create_app())
 
     response = client.get("/health")
 
-    assert response.status_code == 200
+    assert response.status_code == 503
     assert response.json() == {
-        "status": "ok",
+        "status": "no_model",
         "app_version": __version__,
         "app_commit": "unknown",
         "model_version": None,
@@ -44,3 +44,21 @@ def test_health_reports_the_release_and_commit_from_the_image(monkeypatch):
     body = TestClient(create_app()).get("/health").json()
 
     assert (body["app_version"], body["app_commit"]) == ("v1.3.0", "abc123")
+
+
+def test_health_is_ok_once_a_model_is_loaded(model_artifact):
+    response = TestClient(create_app(model_artifact)).get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["model_version"] is not None
+
+
+def test_health_is_503_again_if_the_model_goes_away(model_artifact):
+    application = create_app(model_artifact)
+    client = TestClient(application)
+    assert client.get("/health").status_code == 200
+
+    application.state.predictor = None
+
+    assert client.get("/health").status_code == 503
