@@ -36,12 +36,13 @@ Details, setup and troubleshooting: [docs/ops/releases.md](docs/ops/releases.md)
 
 ## Shipping with the scripts
 
-The steps above are scripted, for a workflow where the changes are prepared (code, commits and the PR text) and a person runs one command per step. Each script takes no arguments: it reads a hand-off file in `.git/ship/`, which is never committed and is written for each change.
+The steps above are scripted, for a workflow where the changes are prepared (code, commits and the PR text) and a person runs one command per step. Each script reads a hand-off file in `.git/ship/`, which is never committed and is written for each change.
 
 | Command | Hand-off | Does |
 |---|---|---|
 | `scripts/ship.sh` | `.git/ship/pr.md` | Tests, push, open or update the PR, wait for the required checks, merge (merge commit) and delete the branch, pull `develop` |
 | `scripts/release.sh` | `.git/ship/release.md` | Cut and push `release/vX.Y.Z`, follow `cd-code.yml` through the chaos gate, the merge to `main`, the tag and the back-merge, confirm production's `/health` reports the version, delete the local release branch |
+| `scripts/release.sh --resume` | the same | Pick a release up again on its branch, at the pipeline: after a fix was pushed to `release/vX.Y.Z` (it follows that commit's run), or after the script lost track of the run |
 
 A hand-off is front matter plus text:
 
@@ -56,7 +57,9 @@ tests: all                           or test files for pytest, space-separated
 The PR body (release.md: optional notes).
 ```
 
-Both refuse to start unless the working copy is exactly what the hand-off describes: the branch (`develop` for a release), the `head` commit and a clean tree. A release also needs `develop` to match `origin` and the branch and tag not to exist yet. So a stale hand-off can't ship something else. They never force-push or bypass branch protection: the PR merges only once the required checks pass. They stop at the first failure and leave everything as it is. A failed release keeps its branch, because fixes go there. On success, the hand-off moves to `.git/ship/done/` so it can't run twice.
+Both refuse to start unless the working copy is exactly what the hand-off describes: the branch (`develop` for a release), the `head` commit and a clean tree. A release also needs `develop` to match `origin` and the branch and tag not to exist yet. So a stale hand-off can't ship something else. They never force-push or bypass branch protection: the PR merges only once the required checks pass. They stop at the first failure and leave everything as it is. A failed release keeps its branch, because fixes go there; commit the fix on it, push, and run `scripts/release.sh --resume`.
+
+A dropped connection doesn't count as a failure. `gh`'s `--watch` exits non-zero both when a run fails and when it loses the connection, so when it does, the scripts ask GitHub for the actual result and keep watching while the run or checks are still going (up to `WATCH_RETRIES` lost connections in a row, default 20, about 10 minutes offline). On success, the hand-off moves to `.git/ship/done/` so it can't run twice.
 
 Every run writes a full log to `.git/ship/logs/<time>-<script>.log` and a one-line summary to `.git/ship/last.json`, with the step it reached, the result and the URLs, so whoever prepared the change can read the outcome. The scripts need `git`, `gh` (logged in) and `uv`; `release.sh` also needs the `crypto-prod` SSH alias. They run with macOS's bash 3.2.
 
