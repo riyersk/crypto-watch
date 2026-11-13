@@ -7,8 +7,13 @@ After=network-online.target
 User=ubuntu
 WorkingDirectory=/opt/crypto-watch/ops/mlflow
 Environment=AWS_DEFAULT_REGION=us-east-1
-# MLflow also starts a background task runner (~180 MB) for GenAI features we
-# don't use (scheduled scorers, trace maintenance).
+# MLflow also starts a background job runner (huey consumers) for GenAI
+# features we don't use (scheduled scorers, trace maintenance). Off entirely:
+# after the ops instance restarted on 2026-11-12 its consumers failed to open
+# their queue database and were relaunched every few seconds (about 8,700
+# times in 8 hours), until the server's API calls timed out. Turning off only
+# the periodic tasks wasn't enough.
+Environment=MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false
 Environment=MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false
 # Login: users and permissions live in auth.db; the admin account is created
 # from this file on first start (see docs/ops/mlflow.md).
