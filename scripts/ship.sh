@@ -90,7 +90,7 @@ until checks_started; do
   sleep 10
   waited=$((waited + 10))
 done
-gh pr checks "$number" --watch --fail-fast --interval 20 || die "checks failed on #$number: $SHIP_URL"
+watch_checks "$number" || die "checks failed on #$number: $SHIP_URL"
 
 step merge "merging #$number (merge commit) and deleting $branch"
 gh pr merge "$number" --merge --delete-branch

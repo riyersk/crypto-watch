@@ -99,6 +99,60 @@ require_head() {
   esac
 }
 
+# A dropped connection makes gh's --watch commands exit non-zero just as a
+# failure does. So when one exits non-zero, ask GitHub for the actual result,
+# and keep watching while the run or checks are still going. Give up only after
+# WATCH_RETRIES failed attempts in a row (default 20, about 10 minutes offline).
+WATCH_RETRIES=${WATCH_RETRIES:-20}
+
+# watch_run <run id>: follow a workflow run to the end; succeeds if it did.
+watch_run() {
+  local run=$1 lost=0 state
+  while :; do
+    gh run watch "$run" --exit-status --interval 30 && return 0
+    state=$(gh run view "$run" --json status,conclusion -q '"\(.status) \(.conclusion)"' 2>/dev/null || true)
+    state=${state% }  # no conclusion yet while the run is going
+    case "$state" in
+      "completed success") return 0 ;;
+      completed*) echo "run $run finished: ${state#completed }"; return 1 ;;
+    esac
+    lost=$((lost + 1))
+    [ "$lost" -le "$WATCH_RETRIES" ] || { echo "lost track of run $run $WATCH_RETRIES times"; return 1; }
+    echo "lost track of run $run (${state:-GitHub unreachable}); watching again in 30 s ($lost/$WATCH_RETRIES)"
+    sleep 30
+  done
+}
+
+# checks_result <pr number>: pass, fail, pending or unknown, from each check's
+# bucket. gh exits non-zero while checks are pending, so its output decides.
+checks_result() {
+  local buckets
+  buckets=$(gh pr checks "$1" --json bucket -q '.[].bucket' 2>/dev/null || true)
+  case "$buckets" in
+    "") echo unknown ;;
+    *fail* | *cancel*) echo fail ;;
+    *pending*) echo pending ;;
+    *) echo pass ;;
+  esac
+}
+
+# watch_checks <pr number>: wait for a PR's checks; succeeds if they all passed.
+watch_checks() {
+  local number=$1 lost=0 result
+  while :; do
+    gh pr checks "$number" --watch --fail-fast --interval 20 && return 0
+    result=$(checks_result "$number")
+    case "$result" in
+      pass) return 0 ;;
+      fail) return 1 ;;
+    esac
+    lost=$((lost + 1))
+    [ "$lost" -le "$WATCH_RETRIES" ] || { echo "lost track of the checks $WATCH_RETRIES times"; return 1; }
+    echo "lost track of the checks on #$number ($result); watching again in 30 s ($lost/$WATCH_RETRIES)"
+    sleep 30
+  done
+}
+
 # archive_handoff <file>: move it to .git/ship/done/ so it can't run twice.
 archive_handoff() {
   mv "$1" "$SHIP_DIR/done/$(date -u +%Y%m%dT%H%M%SZ)-$(basename "$1")"

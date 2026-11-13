@@ -73,7 +73,7 @@ This is a solo project. All 340 commits are by me.
 - [31511f1](https://github.com/siyer5_ncstate/crypto-watch/commit/31511f18aef9abfb5b533292d82772f7834cbb4a): the chaos suite runner, k6 load, and scenarios 1, 5, 6, 7 and the breaking point.
 - [63fcffb](https://github.com/siyer5_ncstate/crypto-watch/commit/63fcffb23d5e59467dc917a8c37938e3cd1c0ff6): scenarios 2, 3, 4 and 8–11, and the release-gate and weekly groups.
 - [06f6c29](https://github.com/siyer5_ncstate/crypto-watch/commit/06f6c292100536726e4fee3167fbf8d97ecd8cb6): serving through a Redis outage from memory, a design change driven by a chaos finding.
-- [ab8dec1](https://github.com/siyer5_ncstate/crypto-watch/commit/ab8dec18d27d1bcdc8aa82f68eac8fd0755acd2d): fixes a false pass in `disk-full`.
+- [ab8dec1](https://github.com/siyer5_ncstate/crypto-watch/commit/ab8dec18d27d1bcdc8aa82f68eac8fd0755acd2d): `disk-full` keeps the disk full until staging is restored.
 - [a061de1](https://github.com/siyer5_ncstate/crypto-watch/commit/a061de1482aca8f0043c8cf7d8a8c9fe829437d6): a passing chaos run closes the issues it shows fixed.
 - [4de99f7](https://github.com/siyer5_ncstate/crypto-watch/commit/4de99f75321e7774ff27ddb34726513e1657857b): the resilience exercises (GPU loss, ops-instance outage).
 
