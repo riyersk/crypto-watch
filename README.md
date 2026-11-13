@@ -127,7 +127,7 @@ uv run python -m model.regression build
 | `GET /` | The prediction page: bullish, flat or bearish for the next 6 hours, what each means, the last 48 hours of forecasts next to what happened, and the return of following Crypto Watch since its first production forecast |
 | `GET /follow` | The return of following Crypto Watch since its first production forecast: start in cash; then, every 6 hours, buy Bitcoin on bullish, sell on bearish and do nothing on flat, with a 0.1% fee per trade. It's updated hourly on the ops instance ([monitoring.md](docs/ops/monitoring.md#the-pages-if-you-had-followed-crypto-watch-total)). Past results don't predict future ones. `available: false` on staging |
 | `GET /predictions?hours=48` | Production's logged forecasts for the last `hours` (up to 336), with the actual outcome where it's known; `available: false` where forecasts aren't logged (staging) |
-| `GET /health` | Status, app version, the loaded model's content hash (`null` if none), and live feature freshness |
+| `GET /health` | Status, app version, the loaded model's content hash, and live feature freshness. 503 with `status: no_model` when no model is loaded (Docker then marks the container unhealthy); stale features don't change it |
 | `POST /predict` | Regime and class probabilities for the latest completed hour (no body), or for a posted window |
 | `POST /reload` | Load the model again (e.g. after its alias moved) without restarting; needs `Authorization: Bearer $RELOAD_TOKEN`. A model that fails to load or gives invalid probabilities is rejected (422) and the current one keeps serving. |
 | `GET /metrics` | Prometheus metrics, including the served model (`model_info`) and reload results (`model_reloads_total`) |

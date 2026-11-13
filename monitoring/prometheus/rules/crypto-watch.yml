@@ -167,6 +167,43 @@ groups:
           summary: The input-drift job hasn't run in 3 hours
           description: "Check: systemctl status crypto-watch-drift.timer on the ops instance."
 
+  - name: mlflow
+    rules:
+      # MLflow's own /health only says the web server is up: on 2026-11-12 it
+      # answered 200 for 8 hours while every API call took over 10 seconds.
+      # model.mlflow_probe makes a real call (resolve @production) every minute.
+      - alert: MLflowUnavailable
+        expr: crypto_watch_mlflow_api_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: MLflow isn't answering API requests
+          description: >-
+            Resolving @production has failed for 5 minutes. Hosts keep serving
+            their cached models, but /reload, promotion, retraining and the drift
+            job fail, and a host whose cache is empty can't start. Check:
+            journalctl -u crypto-watch-mlflow on the ops instance.
+
+      - alert: MLflowSlow
+        expr: crypto_watch_mlflow_api_up == 1 and crypto_watch_mlflow_api_seconds > 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MLflow API calls take {{ $value | humanizeDuration }}"
+          description: >-
+            Resolving @production normally takes well under a second. At 10 seconds
+            clients time out. Check the ops instance's CPU and memory and MLflow's log.
+
+      - alert: MLflowProbeStale
+        expr: time() - crypto_watch_mlflow_probe_last_run_timestamp_seconds > 10 * 60
+        labels:
+          severity: warning
+        annotations:
+          summary: The MLflow probe hasn't run in 10 minutes
+          description: "Check: systemctl status crypto-watch-mlflow-probe.timer on the ops instance."
+
   - name: ops-instance
     rules:
       - alert: OpsMemoryLow

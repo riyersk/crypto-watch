@@ -274,11 +274,21 @@ def create_app(
             application.state.prediction_log, interval_from_env(), name="prediction-log"
         )
 
-    @application.get("/health", response_model=HealthResponse)
-    def health() -> HealthResponse:
+    @application.get(
+        "/health",
+        response_model=HealthResponse,
+        responses={503: {"model": HealthResponse, "description": "No model is loaded"}},
+    )
+    def health(response: Response) -> HealthResponse:
+        """The service's state. 503 when no model is loaded: the container is up but
+        can't predict, so Docker marks it unhealthy and a deploy won't send it traffic.
+        Stale features don't make it unready: they come from Redis, not this container."""
         live = freshness()
+        ready = application.state.predictor is not None
+        if not ready:
+            response.status_code = 503
         return HealthResponse(
-            status="ok",
+            status="ok" if ready else "no_model",
             app_version=release(),
             app_commit=commit(),
             model_version=application.state.model_version,
