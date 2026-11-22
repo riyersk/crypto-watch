@@ -25,6 +25,26 @@ server {
         proxy_next_upstream_tries 2;
     }
 
+    # /predict changes nothing (it computes a forecast from the feature window or
+    # the posted body), so a request that reached a container which then died is
+    # safe to send again: retry it on the backup slot too (non_idempotent).
+    # Without this, the few predictions in flight when the live container is
+    # killed or OOM-killed fail (chaos scenarios 1 and 6). Everything else keeps
+    # the rule below; /reload above all, which on the backup would reload the
+    # wrong slot.
+    location = /predict {
+        proxy_pass http://crypto_watch;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 30s;
+        proxy_next_upstream error timeout http_502 non_idempotent;
+        proxy_next_upstream_tries 2;
+        error_page 502 504 = @unavailable;
+    }
+
     location / {
         proxy_pass http://crypto_watch;
         proxy_http_version 1.1;
