@@ -303,7 +303,7 @@ def judge_outage(result: Result, samples: list[tuple[float, bool]]) -> None:
 
 
 def scenario_kill_live(staging: Staging, args, out: Path) -> Result:
-    """1. The live container crashes mid-request: the standby slot serves; it restarts."""
+    """1. The live container crashes mid-request: the standby slot serves; it's back in 30 s."""
     result = Result("kill-live")
     before = precondition(staging, result)
     live = before["live"]
@@ -322,8 +322,8 @@ def scenario_kill_live(staging: Staging, args, out: Path) -> Result:
     judge_outage(result, probe.stop())
     result.check(
         "restarted",
-        restarted is not None and restarted <= 60,
-        f"the {live} container was serving again after {restarted:.0f} s"
+        restarted is not None and restarted <= RECOVERY_S,
+        f"the {live} container was serving again after {restarted:.0f} s (SLO {RECOVERY_S:.0f} s)"
         if restarted is not None
         else f"the {live} container didn't come back within 90 s",
     )
