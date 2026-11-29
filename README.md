@@ -29,7 +29,7 @@ A PyTorch LSTM classifies the cryptocurrency market regime (**bullish / bearish 
 
 ## Status
 
-🚧 In development (CSC 519 DevOps course project). See the [project proposal](docs/project_proposal.md) for the full design and 4-week plan.
+✅ Complete (CSC 519 DevOps course project, fall 2026). Running in production at [dypeja00c50kn.cloudfront.net](https://dypeja00c50kn.cloudfront.net); the latest version is under [Releases](https://github.com/siyer5_ncstate/crypto-watch/releases). See the [project proposal](docs/project_proposal.md) for the full design and 4-week plan, and the [status report](status_report.md) for how it went.
 
 ## Stack
 
