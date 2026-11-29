@@ -4,6 +4,25 @@
 
 Resilient ML model serving with dual-stream CI/CD.
 
+## To the grader
+
+Where each of the course's required elements is in this repository:
+
+| Requirement | Where | How it's met |
+|---|---|---|
+| GitHub Actions | [`.github/workflows/`](.github/workflows/) | Nine workflows: CI and CD for code ([`ci-code.yml`](.github/workflows/ci-code.yml), [`cd-code.yml`](.github/workflows/cd-code.yml)), retraining and model delivery ([`ct-model.yml`](.github/workflows/ct-model.yml), [`train.yml`](.github/workflows/train.yml), [`cd-model.yml`](.github/workflows/cd-model.yml)), deployment ([`deploy.yml`](.github/workflows/deploy.yml), [`configure-env.yml`](.github/workflows/configure-env.yml)), the chaos suite ([`chaos.yml`](.github/workflows/chaos.yml)) and drift monitoring ([`monitor.yml`](.github/workflows/monitor.yml)). |
+| A linting step | [`ci-code.yml`, job `lint`](.github/workflows/ci-code.yml#L17) | Ruff lint and a Ruff format check on every PR into `develop` and every release branch push. Settings in [`pyproject.toml`](pyproject.toml). |
+| A testing step | [`ci-code.yml`, jobs `test` and `model-regression`](.github/workflows/ci-code.yml#L60) | Pytest with a coverage gate (fails under 80%), a model regression check, and a Docker smoke test that makes real predictions against the built image (job `docker`). |
+| Secret management through GitHub | [`deploy.yml`](.github/workflows/deploy.yml), [`configure-env.yml`](.github/workflows/configure-env.yml), setup in [`docs/ops/ansible.md`](docs/ops/ansible.md) | Passwords, the deploy SSH key and tokens are GitHub environment secrets (`staging`, `production`) and repository secrets, read only as `${{ secrets.* }}`. Nothing secret is in the repository; AWS access uses instance roles, not keys. |
+| An Ansible playbook to configure a staging / test environment | [`ansible/playbooks/configure_env.yml`](ansible/playbooks/configure_env.yml), role [`ansible/roles/host/`](ansible/roles/host/) | Installs and configures Docker, Nginx, the model cache and the app's settings on the staging (and production) host. Idempotent; run by [`configure-env.yml`](.github/workflows/configure-env.yml). Inventory in [`ansible/inventory/hosts.yml`](ansible/inventory/hosts.yml). |
+| Branch protection rules | [`ops/github/ruleset-main.json`](ops/github/ruleset-main.json), [`ops/github/ruleset-release.json`](ops/github/ruleset-release.json) | `main` accepts only PRs whose last commit passed staging (required checks `staging-deploy` and `chaos-suite`), merge commits only. `develop`, the default branch, is protected in the repository settings: PR required, with required checks `lint`, `test`, `model-regression`, `docker` and `data`. |
+| A release branch trigger | [`cd-code.yml`, `on: push`](.github/workflows/cd-code.yml#L17) | Pushing `release/**` or `hotfix/**` starts delivery: CI, build the image once, deploy to staging, chaos gate, then the merge into `main` deploys that same image to production. |
+| A deployment strategy | [`ansible/playbooks/deploy.yml`](ansible/playbooks/deploy.yml), [`nginx-upstream.conf.j2`](ansible/roles/host/templates/nginx-upstream.conf.j2) | Blue/green ("big flip"): the new image starts in the idle slot, is checked (health and a real prediction), then Nginx switches all traffic to it, keeping the old slot as a backup for rollback. Models are hot-swapped separately after a shadow test ([`cd-model.yml`](.github/workflows/cd-model.yml)). |
+| Deployment in a container | [`Dockerfile`](Dockerfile), [`ansible/playbooks/deploy.yml`](ansible/playbooks/deploy.yml) | The API runs as a Docker container, built once per release and pushed to GHCR by digest; staging and production run that exact image. |
+
+The [project proposal](docs/project_proposal.md), the [status report](status_report.md) and [`docs/ops/`](docs/ops/) describe the design and how each part was set up.
+
+
 A PyTorch LSTM classifies the cryptocurrency market regime (**bullish / bearish / flat**) from a live CoinGecko price stream. Code and model are released on independent, fully automated pipelines. Each passes its own gates in staging before reaching production, where new models are hot-swapped into the running service without a redeploy. A chaos and resilience suite gates every code release.
 
 ![Pipeline overview](docs/pipeline.png)
