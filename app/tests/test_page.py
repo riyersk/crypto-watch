@@ -28,6 +28,18 @@ def test_the_page_is_served_at_the_root():
     assert 'id="follow"' in response.text
 
 
+def test_the_page_shows_the_release_and_model_version_from_health():
+    client = TestClient(create_app())
+
+    page = client.get("/").text
+    health = client.get("/health").json()
+
+    for field in ("app_version", "model_registry_version"):
+        assert f"health.body?.{field}" in page, field
+        assert field in health, field
+    assert "Release ${release}" in page
+
+
 def test_the_page_may_be_cached_briefly_and_the_api_not_at_all():
     client = TestClient(create_app())
 

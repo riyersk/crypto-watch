@@ -173,8 +173,13 @@
   }
 
   function showMeta(health) {
-    const version = health.body?.model_registry_version;
-    $("meta").textContent = version ? `Model version ${version.split("/").pop()}` : "";
+    // Both streams, side by side: the code release and the model it serves.
+    const release = health.body?.app_version;
+    const model = health.body?.model_registry_version;
+    $("meta").textContent = [
+      release && `Release ${release}`,
+      model && `Model version ${model.split("/").pop()}`,
+    ].filter(Boolean).join(" · ");
   }
 
   function showFollow(result) {

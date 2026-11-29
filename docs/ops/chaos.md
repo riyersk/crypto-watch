@@ -26,7 +26,7 @@ Faults injected into **staging** under load, each judged against the SLOs. Produ
 
 | # | Name | Fault | Passes when |
 |---|---|---|---|
-| 1 | `kill-live` | SIGKILL the live container's main process mid-load (a crash; `docker kill` would count as a deliberate stop and suppress the restart) | availability and failover objectives hold; the container is restarted and serving within 60 s |
+| 1 | `kill-live` | SIGKILL the live container's main process mid-load (a crash; `docker kill` would count as a deliberate stop and suppress the restart) | availability and failover objectives hold; the container is restarted and serving within 30 s (the recovery objective) |
 | 5 | `cpu` | `stress-ng` on every CPU for 70 s of a 90 s load | availability and p99 hold; no request dropped |
 | 6 | `oom` | Fill the live container's 768 MB memory limit, with its main process made the kernel's first choice to kill (as if the app itself leaked; otherwise the kernel would only kill the helper filling memory) | availability and failover hold; killed, restarted and serving within 30 s |
 | 7 | `reboot` | Reboot the staging host | live `/predict` works again within 5 minutes, and both slots come back, with nobody doing anything |
