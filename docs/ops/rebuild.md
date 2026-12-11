@@ -4,15 +4,18 @@ Crypto Watch ran on AWS from October to December 2026 and was then shut down. Ev
 
 ## What it costs
 
-| | Instance | Per month |
-|---|---|---|
-| Ops instance (Redis, MLflow, streamer, Prometheus, Grafana) | t3.medium | ~$30 |
-| CI runner (self-hosted GitHub Actions runner) | t3.medium, 30 GB | ~$33 |
-| Staging and production (the API) | t3.small, 20 GB each | ~$20 each |
-| Public IPv4 addresses, S3, CloudFront (Free plan) | | ~$5 |
-| GPU training | g4dn.xlarge, only while training (about 15 minutes a run) | cents a run |
+At us-east-1 on-demand prices, for a 730-hour month:
 
-About $110 a month in all, nearly all of it the four always-on instances.
+| | Compute | Disk (gp3, $0.08/GB) | Public IPv4 ($0.005/hour) | Total |
+|---|---|---|---|---|
+| Ops instance (Redis, MLflow, streamer, Prometheus, Grafana), t3.medium | $30.37 | 30 GB, $2.40 | $3.65 | $36.42 |
+| CI runner (self-hosted GitHub Actions runner), t3.medium | $30.37 | 30 GB, $2.40 | $3.65 | $36.42 |
+| Staging (the API), t3.small | $15.18 | 20 GB, $1.60 | $3.65 | $20.43 |
+| Production (the API), t3.small | $15.18 | 20 GB, $1.60 | $3.65 | $20.43 |
+| GPU training, g4dn.xlarge, only while training (about 15 minutes a day) | | | | ~$4 |
+| S3, CloudFront (Free plan), data transfer | | | | under $1 |
+
+About $120 a month in all, nearly all of it the four always-on instances. The t3 instances can add CPU-credit charges if they run hot for long stretches, such as during heavy chaos testing.
 
 ## Before you start
 

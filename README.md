@@ -124,7 +124,7 @@ Training needs price data: put a free CoinGecko Demo API key in `.env` (copy `.e
 
 ## Running it on AWS
 
-[docs/ops/rebuild.md](docs/ops/rebuild.md) gives the order, the cost (about $110 a month) and the values to change; each runbook in [docs/ops/](docs/ops/) has the exact commands.
+[docs/ops/rebuild.md](docs/ops/rebuild.md) gives the order, the cost (about $120 a month) and the values to change; each runbook in [docs/ops/](docs/ops/) has the exact commands.
 
 ## API
 
