@@ -6,7 +6,7 @@
 set -euo pipefail
 
 : "${RUNNER_TOKEN:?set RUNNER_TOKEN to a registration token}"
-REPO_URL=${REPO_URL:-https://github.com/siyer5_ncstate/crypto-watch}
+REPO_URL=${REPO_URL:-https://github.com/riyersk/crypto-watch}
 RUNNER_VERSION=${RUNNER_VERSION:-2.338.2}
 RUNNER_NAME=${RUNNER_NAME:-crypto-watch-ci}
 RUNNER_LABELS=${RUNNER_LABELS:-ci}

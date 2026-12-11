@@ -14,7 +14,7 @@ Two failures the automated chaos suite ([chaos.md](chaos.md)) can't inject, beca
 - The killed instance's one-job runner disappears from GitHub, or shows offline until GitHub removes it.
 - The next run succeeds.
 
-**What happened** (2026-11-12, run [43236118706](https://github.com/siyer5_ncstate/crypto-watch/actions/runs/43236118706)).
+**What happened** (2026-11-12, run [43236118706](https://github.com/riyersk/crypto-watch/actions/runs/43236118706)).
 
 A first attempt finished training before the instance could be terminated (the AWS CLI wasn't logged in yet), so it registered a model version as an ordinary run would; `train.yml` on its own never moves an alias, so that version sits unused. The second attempt used a loop that waited for the `Train` step and terminated the instance within seconds:
 
@@ -33,7 +33,7 @@ A first attempt finished training before the instance could be terminated (the A
 | MLflow | Nothing registered | Nothing: no MLflow run or version in the log |
 | Instances | None left | None pending, running or stopping 5 minutes later |
 | Runner registrations | Removed or offline | Removed: only `crypto-watch-ci` remains |
-| Next run | Succeeds | Succeeded: [43239810883](https://github.com/siyer5_ncstate/crypto-watch/actions/runs/43239810883), all three jobs, with `register=false` |
+| Next run | Succeeds | Succeeded: [43239810883](https://github.com/riyersk/crypto-watch/actions/runs/43239810883), all three jobs, with `register=false` |
 
 **Findings.**
 

@@ -25,7 +25,7 @@ From CI (the normal way). When no image is given, the `deploy` workflow first bu
 
 ```bash
 gh workflow run deploy.yml --field environment=staging                   # build this branch, deploy
-gh workflow run deploy.yml --field environment=staging --field image=ghcr.io/siyer5_ncstate/crypto-watch@sha256:...
+gh workflow run deploy.yml --field environment=staging --field image=ghcr.io/riyersk/crypto-watch@sha256:...
 gh workflow run deploy.yml --field environment=staging --field rollback=true
 gh run watch
 ```

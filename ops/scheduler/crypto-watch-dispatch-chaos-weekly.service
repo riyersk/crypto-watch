@@ -11,6 +11,6 @@ Type=oneshot
 EnvironmentFile=/etc/crypto-watch-dispatch.env
 DynamicUser=yes
 Environment=HOME=/tmp GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1
-ExecStart=/usr/bin/gh workflow run chaos.yml --repo siyer5_ncstate/crypto-watch --ref develop \
+ExecStart=/usr/bin/gh workflow run chaos.yml --repo riyersk/crypto-watch --ref develop \
     -f scenarios=weekly -f open_issue=true
 TimeoutStartSec=2min

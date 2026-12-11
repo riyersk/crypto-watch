@@ -28,7 +28,7 @@ Only one retraining runs at a time; later triggers wait.
 The drift alert (or you) triggers a run through the GitHub API, with a token that can write to the repository's contents:
 
 ```bash
-gh api repos/siyer5_ncstate/crypto-watch/dispatches -f event_type=drift-detected
+gh api repos/riyersk/crypto-watch/dispatches -f event_type=drift-detected
 ```
 
 ## Steps

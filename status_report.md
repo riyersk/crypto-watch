@@ -1,6 +1,6 @@
 # Status Report: ML Model Serving with Dual-Stream CI/CD
 
-Subramanian Iyer (siyer5) · 2026-11-12 · Repository: [siyer5_ncstate/crypto-watch](https://github.com/siyer5_ncstate/crypto-watch)
+Subramanian Iyer (siyer5) · 2026-11-12 · Repository: [riyersk/crypto-watch](https://github.com/riyersk/crypto-watch)
 
 ## Statement on Progress
 
@@ -70,28 +70,28 @@ As shown in my deployment pipeline figure (reproduced below from my project prop
 This is a solo project. All 340 commits are by me.
 
 **Area of depth (chaos engineering):**
-- [31511f1](https://github.com/siyer5_ncstate/crypto-watch/commit/31511f18aef9abfb5b533292d82772f7834cbb4a): the chaos suite runner, k6 load, and scenarios 1, 5, 6, 7 and the breaking point.
-- [63fcffb](https://github.com/siyer5_ncstate/crypto-watch/commit/63fcffb23d5e59467dc917a8c37938e3cd1c0ff6): scenarios 2, 3, 4 and 8–11, and the release-gate and weekly groups.
-- [06f6c29](https://github.com/siyer5_ncstate/crypto-watch/commit/06f6c292100536726e4fee3167fbf8d97ecd8cb6): serving through a Redis outage from memory, a design change driven by a chaos finding.
-- [ab8dec1](https://github.com/siyer5_ncstate/crypto-watch/commit/ab8dec18d27d1bcdc8aa82f68eac8fd0755acd2d): `disk-full` keeps the disk full until staging is restored.
-- [a061de1](https://github.com/siyer5_ncstate/crypto-watch/commit/a061de1482aca8f0043c8cf7d8a8c9fe829437d6): a passing chaos run closes the issues it shows fixed.
-- [4de99f7](https://github.com/siyer5_ncstate/crypto-watch/commit/4de99f75321e7774ff27ddb34726513e1657857b): the resilience exercises (GPU loss, ops-instance outage).
+- [31511f1](https://github.com/riyersk/crypto-watch/commit/31511f18aef9abfb5b533292d82772f7834cbb4a): the chaos suite runner, k6 load, and scenarios 1, 5, 6, 7 and the breaking point.
+- [63fcffb](https://github.com/riyersk/crypto-watch/commit/63fcffb23d5e59467dc917a8c37938e3cd1c0ff6): scenarios 2, 3, 4 and 8–11, and the release-gate and weekly groups.
+- [06f6c29](https://github.com/riyersk/crypto-watch/commit/06f6c292100536726e4fee3167fbf8d97ecd8cb6): serving through a Redis outage from memory, a design change driven by a chaos finding.
+- [ab8dec1](https://github.com/riyersk/crypto-watch/commit/ab8dec18d27d1bcdc8aa82f68eac8fd0755acd2d): `disk-full` keeps the disk full until staging is restored.
+- [a061de1](https://github.com/riyersk/crypto-watch/commit/a061de1482aca8f0043c8cf7d8a8c9fe829437d6): a passing chaos run closes the issues it shows fixed.
+- [4de99f7](https://github.com/riyersk/crypto-watch/commit/4de99f75321e7774ff27ddb34726513e1657857b): the resilience exercises (GPU loss, ops-instance outage).
 
 **Code stream:**
-- [284e116](https://github.com/siyer5_ncstate/crypto-watch/commit/284e116b959f2b829c8a96c8a18efd1b371658c6): `ci-code.yml`.
-- [c136540](https://github.com/siyer5_ncstate/crypto-watch/commit/c13654064162c1591981b7be88a05516ccc8d491): the blue/green deploy playbook.
-- [39e47a0](https://github.com/siyer5_ncstate/crypto-watch/commit/39e47a04fdfc36f589a54382ea11d11ae1b661b5): `cd-code.yml`.
+- [284e116](https://github.com/riyersk/crypto-watch/commit/284e116b959f2b829c8a96c8a18efd1b371658c6): `ci-code.yml`.
+- [c136540](https://github.com/riyersk/crypto-watch/commit/c13654064162c1591981b7be88a05516ccc8d491): the blue/green deploy playbook.
+- [39e47a0](https://github.com/riyersk/crypto-watch/commit/39e47a04fdfc36f589a54382ea11d11ae1b661b5): `cd-code.yml`.
 
 **Model stream:**
-- [c24d0aa](https://github.com/siyer5_ncstate/crypto-watch/commit/c24d0aac157a67aca3d0031e73a03b789814ab69): `/reload` hot swap.
-- [44716cb](https://github.com/siyer5_ncstate/crypto-watch/commit/44716cb4731e276ee39f5e896891b8529674a944): the shadow test.
-- [e345adc](https://github.com/siyer5_ncstate/crypto-watch/commit/e345adc70900820e679648412171dc474b6771c6): `cd-model.yml`, promoting to production.
-- [28a6d06](https://github.com/siyer5_ncstate/crypto-watch/commit/28a6d060db2612d008598355a4dcc6de90d57390): the KS gate calibrated from measured noise.
-- [90a0540](https://github.com/siyer5_ncstate/crypto-watch/commit/90a0540cffb4e441266578bca87134cfcf8e0f66): seed ensembles.
-- [7d9ee52](https://github.com/siyer5_ncstate/crypto-watch/commit/7d9ee52beab0c06ffcb88d479fd3a23d0f3755b4): the shadow test always compares against production's current model.
+- [c24d0aa](https://github.com/riyersk/crypto-watch/commit/c24d0aac157a67aca3d0031e73a03b789814ab69): `/reload` hot swap.
+- [44716cb](https://github.com/riyersk/crypto-watch/commit/44716cb4731e276ee39f5e896891b8529674a944): the shadow test.
+- [e345adc](https://github.com/riyersk/crypto-watch/commit/e345adc70900820e679648412171dc474b6771c6): `cd-model.yml`, promoting to production.
+- [28a6d06](https://github.com/riyersk/crypto-watch/commit/28a6d060db2612d008598355a4dcc6de90d57390): the KS gate calibrated from measured noise.
+- [90a0540](https://github.com/riyersk/crypto-watch/commit/90a0540cffb4e441266578bca87134cfcf8e0f66): seed ensembles.
+- [7d9ee52](https://github.com/riyersk/crypto-watch/commit/7d9ee52beab0c06ffcb88d479fd3a23d0f3755b4): the shadow test always compares against production's current model.
 
 **Monitoring:**
-- [3e179a9](https://github.com/siyer5_ncstate/crypto-watch/commit/3e179a92f7e2daf9b8ccc40e5993afddba47a97b): the drift alert and drift-triggered retraining.
+- [3e179a9](https://github.com/riyersk/crypto-watch/commit/3e179a92f7e2daf9b8ccc40e5993afddba47a97b): the drift alert and drift-triggered retraining.
 
 ## Blockers
 

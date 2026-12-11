@@ -1,12 +1,10 @@
 # crypto-watch
 
-[![ci-code](https://github.com/siyer5_ncstate/crypto-watch/actions/workflows/ci-code.yml/badge.svg?branch=develop)](https://github.com/siyer5_ncstate/crypto-watch/actions/workflows/ci-code.yml)
-
 Resilient ML model serving with dual-stream CI/CD.
 
-## To the grader
+## Course requirements
 
-Where each of the course's required elements is in this repository:
+Where each element the course required is in this repository:
 
 | Requirement | Where | How it's met |
 |---|---|---|
@@ -65,6 +63,7 @@ Every package has its own `tests/` folder; `uv run pytest` runs them all.
 **Documentation**
 
 - [`docs/project_proposal.md`](docs/project_proposal.md) (the design) and [`status_report.md`](status_report.md) (progress and changes).
+- [`docs/ops/rebuild.md`](docs/ops/rebuild.md): how to set the whole system up on AWS again, in order.
 - [`docs/ops/`](docs/ops/): setup and runbooks, one per part: [AWS](docs/ops/aws.md), [hosts](docs/ops/hosts.md), [Ansible](docs/ops/ansible.md), [deploys](docs/ops/deploy.md), [releases](docs/ops/releases.md), [CI runner](docs/ops/ci-runner.md), [GPU training](docs/ops/gpu.md), [retraining](docs/ops/retraining.md), [MLflow](docs/ops/mlflow.md), [Redis](docs/ops/redis.md), [data archive](docs/ops/archive.md), [monitoring](docs/ops/monitoring.md), [CloudFront](docs/ops/cloudfront.md), [chaos suite](docs/ops/chaos.md) and the [resilience exercises](docs/ops/resilience-exercises.md).
 - [CONTRIBUTING.md](CONTRIBUTING.md): branching, PRs and releases.
 
@@ -86,7 +85,7 @@ All are in [`.github/workflows/`](.github/workflows/). The scheduled ones are st
 
 ## Status
 
-✅ Complete (CSC 519 DevOps course project, fall 2026). Running in production at [dypeja00c50kn.cloudfront.net](https://dypeja00c50kn.cloudfront.net); the latest version is under [Releases](https://github.com/siyer5_ncstate/crypto-watch/releases). See the [project proposal](docs/project_proposal.md) for the full design and 4-week plan, and the [status report](status_report.md) for how it went.
+Complete. Built in fall 2026 as the course project for CSC 519 (DevOps) at NC State, and ran in production on AWS until December 2026, shipping 16 releases (see the tags). The AWS infrastructure has since been shut down; [docs/ops/rebuild.md](docs/ops/rebuild.md) gives the order to bring it back, and each runbook in [docs/ops/](docs/ops/) has the commands. See the [project proposal](docs/project_proposal.md) for the full design and the [status report](status_report.md) for how it went.
 
 ## Stack
 

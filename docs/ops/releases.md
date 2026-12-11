@@ -45,15 +45,15 @@ Because `staging-deploy` and `chaos-suite` only run on release and hotfix branch
 2. **Allow auto-merge** (the back-merge PR waits for CI):
 
    ```bash
-   gh api -X PATCH repos/siyer5_ncstate/crypto-watch -F allow_auto_merge=true >/dev/null
+   gh api -X PATCH repos/riyersk/crypto-watch -F allow_auto_merge=true >/dev/null
    ```
 
 3. **Rulesets** for `main` and for release/hotfix branches:
 
    ```bash
-   gh api -X POST repos/siyer5_ncstate/crypto-watch/rulesets --input ops/github/ruleset-main.json
-   gh api -X POST repos/siyer5_ncstate/crypto-watch/rulesets --input ops/github/ruleset-release.json
-   gh api repos/siyer5_ncstate/crypto-watch/rulesets --jq '.[] | "\(.id)  \(.name)  \(.enforcement)"'
+   gh api -X POST repos/riyersk/crypto-watch/rulesets --input ops/github/ruleset-main.json
+   gh api -X POST repos/riyersk/crypto-watch/rulesets --input ops/github/ruleset-release.json
+   gh api repos/riyersk/crypto-watch/rulesets --jq '.[] | "\(.id)  \(.name)  \(.enforcement)"'
    ```
 
    Take screenshots of both rulesets (repo → Settings → Rules → Rulesets) for the report.

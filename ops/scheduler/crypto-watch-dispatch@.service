@@ -17,5 +17,5 @@ EnvironmentFile=/etc/crypto-watch-dispatch.env
 # can read the token from this process.
 DynamicUser=yes
 Environment=HOME=/tmp GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1
-ExecStart=/usr/bin/gh workflow run %i.yml --repo siyer5_ncstate/crypto-watch --ref develop
+ExecStart=/usr/bin/gh workflow run %i.yml --repo riyersk/crypto-watch --ref develop
 TimeoutStartSec=2min

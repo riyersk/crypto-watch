@@ -60,7 +60,7 @@ All commands run on the ops instance (`ssh crypto-ops`). This assumes the instan
 
    ```bash
    sudo mkdir -p /opt/crypto-watch && sudo chown ubuntu:ubuntu /opt/crypto-watch
-   git clone --branch develop git@github.com:siyer5_ncstate/crypto-watch.git /opt/crypto-watch
+   git clone --branch develop git@github.com:riyersk/crypto-watch.git /opt/crypto-watch
    ```
 
    The job runs from `develop` until code releases are automated, then switches to tagged releases on `main`.

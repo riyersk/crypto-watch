@@ -40,7 +40,7 @@ On your Mac, from the repo root.
 
    ```bash
    for env in staging production; do
-     gh api -X PUT "repos/siyer5_ncstate/crypto-watch/environments/$env" >/dev/null
+     gh api -X PUT "repos/riyersk/crypto-watch/environments/$env" >/dev/null
      gh secret set DEPLOY_SSH_KEY --env "$env" < ~/.ssh/crypto-watch-deploy
      ssh crypto-ops "sudo sed -n 's/^requirepass //p' /etc/redis/redis.conf.d-crypto-watch" | tr -d '\n' |
        gh secret set REDIS_PASSWORD --env "$env"

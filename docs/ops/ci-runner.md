@@ -90,7 +90,7 @@ export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""   # no
 
    ```bash
    scp ops/ci-runner/setup.sh crypto-ci:
-   TOKEN=$(gh api -X POST repos/siyer5_ncstate/crypto-watch/actions/runners/registration-token --jq .token)
+   TOKEN=$(gh api -X POST repos/riyersk/crypto-watch/actions/runners/registration-token --jq .token)
    ssh crypto-ci "RUNNER_TOKEN=$TOKEN bash setup.sh"
    ```
 
@@ -111,7 +111,7 @@ export AWS_PROFILE=crypto-watch AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""   # no
 7. **Retire the old runner on the ops instance** once a full CI run and `gh workflow run ct-model.yml --field device=cpu` have passed on the new one:
 
    ```bash
-   TOKEN=$(gh api -X POST repos/siyer5_ncstate/crypto-watch/actions/runners/remove-token --jq .token)
+   TOKEN=$(gh api -X POST repos/riyersk/crypto-watch/actions/runners/remove-token --jq .token)
    ssh crypto-ops "cd ~/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh uninstall && ./config.sh remove --token $TOKEN"
    aws iam delete-role-policy --role-name crypto-watch-ops --policy-name gpu-launcher
    ```
@@ -139,7 +139,7 @@ A t3.medium running all the time is about $30 a month plus its 30 GB disk (~$2.4
 
 ## Troubleshooting
 
-- **Jobs queued, nothing running:** `gh api repos/siyer5_ncstate/crypto-watch/actions/runners --jq '.runners[] | {name, status, busy, labels: [.labels[].name]}'`. If `crypto-watch-ci` is offline, check `ssh crypto-ci 'journalctl -u "actions.runner.*" -n 40 --no-pager'` and restart with `ssh crypto-ci 'cd ~/actions-runner && sudo ./svc.sh stop; sudo ./svc.sh start'`.
+- **Jobs queued, nothing running:** `gh api repos/riyersk/crypto-watch/actions/runners --jq '.runners[] | {name, status, busy, labels: [.labels[].name]}'`. If `crypto-watch-ci` is offline, check `ssh crypto-ci 'journalctl -u "actions.runner.*" -n 40 --no-pager'` and restart with `ssh crypto-ci 'cd ~/actions-runner && sudo ./svc.sh stop; sudo ./svc.sh start'`.
 - **A job ended with exit code 137:** it was killed, almost always for memory. `ssh crypto-ci 'journalctl -k | grep -i "killed process"'` shows what.
 - **MLflow unreachable from a job:** check the ops security group still allows port 5000 from `crypto-watch-ci`, and that `MLFLOW_PRIVATE_URI` is the ops instance's private IP.
 
